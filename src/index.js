@@ -170,7 +170,7 @@ class ServerContainerManager {
 
     /**
      * Initializes the Host Bridge with server reference.
-     * @param {Object} server - Core server context holding crud, ws, and auth handles.
+     * @param {Object} server - Core server context holding DB, socket, and authentication services.
  * @private
  * @environment server
  */
@@ -245,7 +245,7 @@ class ServerContainerManager {
                                     organization_id // Inherit parent organization ID
                                 });
                             } else {
-                                routeResult = await this.serverInstance?.crud?.send({
+                                routeResult = await this.serverInstance?.db?.execute({
                                     ...payload,
                                     organization_id // Force host organization boundary
                                 });
@@ -330,16 +330,16 @@ class ServerContainerManager {
     }
 
     /**
-     * Records container consumption to the platform database ledger via server.crud.send.
+     * Records container consumption to the platform database ledger via server.db.execute.
      * @param {Object} data - Unified billing payload object.
  * @private
  * @environment server
  */
     async recordBillingLedger(data) {
-        if (!this.serverInstance?.crud?.send) return;
+        if (!this.serverInstance?.db?.execute) return;
 
         try {
-            await this.serverInstance.crud.send({
+            await this.serverInstance.db.execute({
                 method: "object.create",
                 array: "container_ledger",
                 object: {
