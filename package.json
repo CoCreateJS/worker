@@ -36,10 +36,13 @@
   "author": "CoCreate LLC",
   "license": "AGPL-3.0",
   "engines": {
-    "node": ">=18"
+    "node": ">=18.16.0"
   },
   "bugs": {
     "url": "https://github.com/CoCreateJS/worker/issues"
   },
-  "homepage": "https://CoCreateJS.com/docs/worker"
+  "homepage": "https://CoCreateJS.com/docs/worker",
+  "dependencies": {
+    "@cocreate/utils": "^2.0.3"
+  }
 }

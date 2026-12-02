@@ -4,43 +4,55 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>CoCreate Worker Documentation</title>
-    <meta name="description" content="Run JavaScript in native Node.js and browser workers with access to the existing CoCreate host application.">
+    <meta name="description" content="Run JavaScript in native Node.js and browser workers with a shared Map registry and host context bridge.">
     <link rel="canonical" href="https://cocreatejs.com/docs/worker">
   </head>
   <body>
     <main>
       <h1>CoCreate Worker</h1>
-      <p>CoCreate Worker provides one asynchronous execution interface for Node.js Worker Threads, browser Dedicated Workers, and browser SharedWorkers.</p>
+      <p>CoCreate Worker extends JavaScript Map with native Node.js Worker Threads, Dedicated Workers, and SharedWorkers.</p>
 
-      <h2>Install and initialize</h2>
-      <pre><code>npm install @cocreate/worker</code></pre>
-      <pre><code>import worker from "@cocreate/worker";
-server.worker = worker.init(server); // Use client in browser applications.</code></pre>
+      <h2>Initialize</h2>
+      <pre><code>import Worker from "@cocreate/worker";
+server.worker = new Worker(server);</code></pre>
 
-      <h2>Execute</h2>
+      <h2>Execute a CoCreate payload</h2>
       <pre><code>const result = await server.worker.execute({
-  script: "return data.a + data.b;",
-  data: { a: 10, b: 20 }
-}); // 30</code></pre>
-      <p>Scripts run as asynchronous functions and receive <code>data</code> plus a proxy named <code>server</code> or <code>client</code>. Nested host methods are resolved dynamically and invoked in the original host context. Their arguments and results must support structured cloning.</p>
-
-      <h2>Dedicated and shared browser workers</h2>
-      <p>Each browser execution uses a Dedicated Worker by default. Set <code>shared: true</code> and provide a stable name to connect same-origin tabs to one SharedWorker:</p>
-      <pre><code>await client.worker.execute({
-  shared: true,
-  name: "socket",
-  initialize: "globalThis.connections = new Map();",
-  script: "globalThis.connections.set(data.id, data.value); return globalThis.connections.size;",
-  data: { id: "room", value: true }
+  execute: "worker.execute",
+  userId: "user-id",
+  worker: {
+    script: "return await server.db.execute(data);",
+    data: { execute: "object.read", array: "workflows" }
+  }
 });</code></pre>
-      <p>The first supplied initializer runs once for the SharedWorker lifecycle. Each tab gets its own port and host API bridge. Shared code can use <code>client.workerClients.ids()</code>, <code>post(clientId, value)</code>, and <code>broadcast(value)</code>. Register <code>worker.onMessage(callback)</code> in the page to receive broadcasts.</p>
+      <p>The complete payload is available in the active registry at <code>server.worker.get(id).config</code>. A registry value has only <code>worker</code> (the native worker) and <code>config</code> (the full payload). Entries are removed when execution settles or its native worker is terminated.</p>
 
-      <h2>Lifecycle and limits</h2>
-      <p>Execution remains active until its script and returned promises settle; there is no module timeout. Dedicated Workers are terminated after completion or failure. SharedWorker lifetime is managed by the browser and may outlive individual requests and tabs.</p>
-      <p>Native workers run on separate execution threads and have separate global scopes. They are not operating-system sandboxes: Node workers share their process's memory and native resources, and proxied host calls retain host authority. Use structured-cloneable inputs and outputs. SharedWorker requires browser support and a compatible origin.</p>
+      <h2>Map registry</h2>
+      <pre><code>for (const [id, entry] of server.worker) {
+  console.log(id, entry.config.worker.script);
+}
+server.worker.get(id).worker.terminate();</code></pre>
 
-      <h2>Service worker boundary</h2>
-      <p><code>@cocreate/service-worker</code> remains responsible for service worker registration, fetch interception, caching, offline behavior, and browser-managed background events.</p>
+      <h2>Shared browser execution</h2>
+      <pre><code>await client.worker.execute({
+  execute: "worker.execute",
+  worker: {
+    shared: true,
+    name: "socket",
+    extendedLifetime: true,
+    initialize: "globalThis.connections = new Map();",
+    script: "globalThis.connections.set(data.id, data.value); return globalThis.connections.size;",
+    data: { id: "room", value: true }
+  }
+});</code></pre>
+      <p>SharedWorkers are created or joined by stable script URL and name. Initialization runs once, and each connected context uses its own port. Shared scripts can target a connected client or broadcast with <code>client.workerClients.post()</code> and <code>client.workerClients.broadcast()</code>.</p>
+
+      <h2>Transfer and limits</h2>
+      <p>Use <code>worker.transfer</code> (preferred) or <code>worker.transferList</code> for native transferables. Node maps memory and stack limits to Worker resource limits. Dedicated Workers can enforce a time limit by terminating that worker. CPU limits and unsafe per-execution SharedWorker limits reject as unsupported.</p>
+
+      <h2>Isolation boundary</h2>
+      <p>Native workers run on a separate thread and have a separate global scope. They are not operating-system sandboxes. Node workers share process memory and native resources, and proxied host calls retain host authority. The service-worker package remains responsible for registration, fetch interception, caching, offline operation, and background events.</p>
+
       <p><a href="https://github.com/CoCreateJS/worker">Repository and issue tracker</a></p>
     </main>
   </body>

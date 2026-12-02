@@ -1,10 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import worker from "@cocreate/worker";
+import Worker from "@cocreate/worker";
 
 test("default package import selects the server entry point in Node.js", async () => {
-    assert.equal(typeof worker.execute, "function");
+    assert.equal(typeof new Worker({}).execute, "function");
     assert.equal(import.meta.resolve("@cocreate/worker").endsWith("/src/server.js"), true);
 });
 

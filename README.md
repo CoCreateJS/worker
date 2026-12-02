@@ -1,109 +1,145 @@
 # CoCreate Worker
 
-`@cocreate/worker` runs JavaScript in native Node.js Worker Threads, browser Dedicated Workers, or browser SharedWorkers. Scripts receive their input as `data` and a proxy to the existing host application as `server` or `client`. Host methods execute in the original application process or tab; the worker does not initialize duplicate services.
+`@cocreate/worker` runs JavaScript through native Node.js Worker Threads, browser Dedicated Workers, and browser SharedWorkers. A shared `Core` extends JavaScript `Map`; environment-specific Worker classes inherit that registry and add native lifecycle support.
 
-## Installation
+## Installation and initialization
 
 ```sh
 npm install @cocreate/worker
 ```
 
-The default import selects `src/server.js` in Node.js and `src/client.js` in browser builds:
+The package entry is selected by the runtime: Node.js imports `src/server.js`, and browser builds import `src/client.js`.
 
 ```js
-import worker from "@cocreate/worker";
+import Worker from "@cocreate/worker";
+
+server.worker = new Worker(server); // Node.js
+client.worker = new Worker(client); // Browser
 ```
 
-## Initialization
+Each Worker instance holds the exact application context supplied to its constructor. Host operations requested by worker scripts execute on that original context; services are not initialized again in the worker.
 
-Initialize once with the existing host application object. CoCreate module composers can call `worker.init(server)` or `worker.init(client)` and expose the returned manager on that host.
+## Execution payload
+
+Call `execute()` with the standard CoCreate payload. `worker.script` is the only required execution property:
 
 ```js
-server.worker = worker.init(server); // Node.js
-client.worker = worker.init(client); // Browser
+const result = await server.worker.execute({
+  execute: "worker.execute",
+  timestamp: Date.now(),
+  userId: "user-id",
+  worker: {
+    script: "return 10 * 20;",
+    data: { value: 1 }
+  }
+}); // 200
 ```
 
-## Execution
+The full payload is retained at `server.worker.get(id).config`, including additional application, socket, agent, and workflow properties. Missing IDs are generated with CoCreate's eight-character `uid()`. Duplicate active caller-supplied IDs reject. Missing `worker.created.on` and `worker.created.by` are filled from `timestamp` and the payload's user/client/server identity, then the initialized host context's identity. Existing creation metadata is preserved.
 
-`execute()` accepts one object with `script` and optional structured-cloneable `data`. The script runs as an async function, so it may return a value, omit a return value, use `await`, or return a Promise.
+Scripts execute as async functions. Their input is available as `data`, and the host proxy is named `server` or `client`:
 
 ```js
-const sum = await server.worker.execute({
-  script: "return data.a + data.b;",
-  data: { a: 10, b: 20 }
-}); // 30
-
-const answer = await worker.execute({
-  script: `const result = await server.db.execute(data); return result;`,
-  data: { query: "..." }
+const result = await server.worker.execute({
+  execute: "worker.execute",
+  worker: {
+    script: "return await server.db.execute(data);",
+    data: { execute: "object.read", array: "workflows" }
+  }
 });
 ```
 
-Inside the script, the second argument is available as the named host proxy (`server` on Node.js, `client` in browsers). Nested method paths are resolved dynamically. Calls preserve the original method receiver, support concurrent requests, and return asynchronous results. Host exceptions are re-thrown in the worker with their name, message, and available stack.
+Nested operations are resolved by dot path and invoked with their original method receiver. Concurrent host requests are correlated independently. Primitive, object, array, `undefined`, and Promise results are supported. Script errors, rejected Promises, host-operation errors, startup failures, and communication errors reject `execute()` with available error name, message, and stack.
 
-The worker does not copy the host object into the worker. Each operation crosses an asynchronous message bridge and runs on the original host context. Arguments and return values must be structured-cloneable; functions, symbols, and cyclic data are rejected by native serialization.
+## Map registry and native lifecycle
 
-## Browser workers
-
-By default, each call creates a Dedicated Worker, which is terminated when the execution resolves or rejects:
+The Worker instance is the Map of active, unsettled executions:
 
 ```js
-const result = await client.worker.execute({
-  script: "return await client.send(data);",
-  data: { action: "refresh" }
-});
+const entry = server.worker.get(id);
+entry.worker; // Native Node Worker or browser Worker / SharedWorker
+entry.config.worker.script;
+entry.config.worker.created;
+entry.config.worker.limits;
+
+for (const [executionId, object] of server.worker) {
+  console.log(executionId, object.config);
+}
 ```
 
-Set `shared: true` to connect to a SharedWorker. The name and stable module URL form its browser-managed identity, so tabs at the same origin using the same name connect to the same worker. Different names create independent shared workers.
+All normal Map methods and iteration are available. Registry records contain only `{ worker, config }`. An entry is removed once execution resolves, rejects, times out, or is externally terminated. Dedicated workers are terminated after settlement. `worker.terminate()` and SharedWorker `worker.port.close()` remain available on the native object; calling them settles affected executions and cleans the registry.
+
+## Browser Dedicated and SharedWorkers
+
+Browser execution uses a Dedicated Worker by default:
 
 ```js
 await client.worker.execute({
-  shared: true,
-  name: "socket",
-  initialize: `globalThis.connections = new Map();`,
-  script: `
-    globalThis.connections.set(data.id, data.value);
-    return globalThis.connections.size;
-  `,
-  data: { id: "one", value: true }
+  execute: "worker.execute",
+  worker: { script: "return await client.send(data);", data: { action: "refresh" } }
 });
 ```
 
-The first execution that supplies `initialize` runs it once for that SharedWorker lifecycle. Its `initializeData` is passed as `data` during initialization. Later initialization values are ignored; later `script` and `data` values execute normally. Shared state can live on `globalThis`. Shared scripts can use `client.workerClients.ids()`, `client.workerClients.post(clientId, value)`, and `client.workerClients.broadcast(value)` to address connected ports. The embedding page can receive broadcasts by registering `worker.onMessage(callback)`; the callback receives the value and originating client ID.
-
-SharedWorker lifetime is controlled by the browser and remains independent of individual executions and tab closures. Ports are closed by the browser when their owning context exits. SharedWorker is unavailable in some browsers and contexts; requesting it there rejects with a clear unsupported-environment error.
-
-## Long-running work and cleanup
-
-Execution duration is controlled by the script and native runtime. There is no module timeout. A pending Promise keeps its Dedicated Worker alive until it settles. Dedicated workers are terminated after completion, rejection, or communication failure. Shared workers remain available according to browser lifecycle rules.
+Set `worker.shared` and provide a stable `worker.name` to connect same-origin contexts to the same native SharedWorker. Each call and tab has its own port and execution ID while using the shared worker environment.
 
 ```js
 await client.worker.execute({
-  script: `await new Promise((resolve) => {
-    const socket = new WebSocket(data.url);
-    socket.addEventListener("close", resolve, { once: true });
-    socket.addEventListener("error", () => { socket.close(); resolve(); }, { once: true });
-  });`,
-  data: { url: "wss://example.com" }
+  execute: "worker.execute",
+  worker: {
+    shared: true,
+    name: "socket",
+    extendedLifetime: true,
+    initialize: "globalThis.connections = new Map(); return new Promise(() => {});",
+    script: "globalThis.connections.set(data.id, data.value); return globalThis.connections.size;",
+    data: { id: "room", value: true }
+  }
 });
 ```
 
-Compilation errors, rejected promises, host operation errors, serialization failures, communication errors, and unexpected worker exits reject the execution Promise. Ordinary script exceptions are isolated to the worker and do not throw on the host event loop.
+Shared initialization runs once per SharedWorker lifetime. Initialization begins before later executions proceed; a long-lived Promise returned by the initializer does not hold up those executions. Keep long-running services alive on SharedWorker globals and start them without awaiting their lifetime in the initializer. Shared scripts can use `client.workerClients.ids()`, `client.workerClients.post(clientId, value)`, and `client.workerClients.broadcast(value)`. On the page, `client.worker.onMessage(callback)` receives broadcast values and sender IDs. Closing one port disconnects that client and settles its executions without terminating the shared environment for other clients.
 
-## Isolation and resource limits
+SharedWorker is browser-managed and is unavailable in some browsers or security contexts. Requests reject clearly when the API is missing. Dedicated workers are terminated after each execution; SharedWorkers live according to browser lifecycle rules and remain independent of individual execution completion.
 
-Worker Threads and browser Workers run JavaScript on a separate execution thread with a separate global scope. This reduces event-loop interference, but it is not an operating-system security sandbox. Node workers share the server process and its process-level memory and native resources; worker count and script resource use can affect the process. Host API access is intentionally available through the proxy and retains the host application's authority. Browser workers have browser-native origin and API restrictions. SharedWorkers additionally share one worker global scope among same-origin tabs.
+## Transferable objects
 
-## Service workers
+Use `worker.transfer` to transfer native transferable objects; `worker.transferList` is accepted as a fallback. If both exist, `transfer` takes precedence.
 
-`@cocreate/service-worker` remains separate. It handles service-worker registration, fetch interception, caching, offline behavior, and browser-managed background events. CoCreate Worker provides general JavaScript execution in Worker Threads, Dedicated Workers, and SharedWorkers.
+```js
+const buffer = new ArrayBuffer(1024);
+const result = await server.worker.execute({
+  worker: { script: "return data.byteLength;", data: buffer, transfer: [buffer] }
+});
+// result is 1024; buffer is detached in the original context.
+```
 
-## Compatibility
+The original execution config remains in the registry while active. Native transfer semantics apply: transferred resources may be detached from the config's original references. Inputs and outputs otherwise follow the native structured-clone rules.
 
-The server entry requires Node.js with `node:worker_threads` and structured clone support. Browser execution requires module Worker support. Shared execution additionally requires native `SharedWorker` support and suitable origin/security configuration.
+## Execution limits
 
-## Links
+Limits are optional. Node.js maps `memory` and `stack` to native Worker resource limits. `time` is enforced by terminating a dedicated worker. Browser Dedicated Workers support an enforced `time` limit. SharedWorker execution rejects per-execution limits that could terminate or constrain unrelated clients. CPU limits are reserved in the payload but reject as unsupported until a measurement and enforcement mechanism exists.
 
-- Documentation: https://cocreatejs.com/docs/worker
+```js
+await server.worker.execute({
+  worker: {
+    script: "return data.value;",
+    data: { value: 5 },
+    limits: { time: 60000, memory: 256, stack: 4 }
+  }
+});
+```
+
+Unsupported constraints reject rather than implying enforcement. Without a configured time limit, script duration is determined by the script's own async lifecycle; a pending execution remains registered until it settles or is terminated.
+
+## Isolation and service workers
+
+Native Workers provide a separate JavaScript execution thread and global scope, but do not provide an operating-system security boundary. Node Worker Threads share the server process and its overall resource limits. Host methods are deliberately reachable through the proxy and retain host authority. Browser Workers retain browser origin restrictions.
+
+`@cocreate/service-worker` remains independent and handles service worker registration, fetch interception, caching, offline functionality, and browser-managed background events.
+
+## Package and development
+
+- Node.js requires version 18.16 or newer for native Worker naming support.
+- Browser builds require module Worker support; SharedWorker requires native SharedWorker support.
+- Run tests with `npm test`.
 - Repository: https://github.com/CoCreateJS/worker
-- Issues: https://github.com/CoCreateJS/worker/issues
+- Documentation: https://cocreatejs.com/docs/worker
