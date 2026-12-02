@@ -1,253 +1,109 @@
-# CoCreate Server Container
+# CoCreate Worker
 
-An isolated V8 execution engine designed to execute dynamic multi-tenant scripts within hardened sandboxes. Featuring untamperable host-side metering, single-object `container.send(data)` messaging, and deterministic resource boundaries, this module allows CoCreate applications to run custom user code safely without risking host server stability or cross-tenant data leaks.
-
----
-
-## Documentation
-
-For full API references, security isolation specifications, execution hooks, and examples, visit the CoCreate Server Container documentation:
-
-https://cocreatejs.com/docs/container
-
----
-
-## Table of Contents
-
-- [Hardened Two-Layer Execution Engine](#hardened-two-layer-execution-engine)
-- [Why CoCreate Server Container?](#why-cocreate-container)
-- [Unified Immutable Runtime Interface](#unified-immutable-runtime-interface)
-- [Untamperable Bandwidth Metering](#untamperable-bandwidth-metering)
-- [Host RPC Delegation & Child Isolate Spawning](#host-rpc-delegation--child-isolate-spawning)
-- [Configuration](#configuration)
-- [Installation](#installation)
-- [Announcements](#announcements)
-- [Roadmap](#roadmap)
-- [How to Contribute](#how-to-contribute)
-- [About](#about)
-
----
-
-## Hardened Two-Layer Execution Engine
-
-Running untrusted, tenant-written code on a shared server presents significant risks, from event loop starvation and memory exhaustion to global scope tampering. `@cocreate/container` solves this by strictly separating host control logic from tenant script execution into two distinct architectural layers.
-
-```text
-┌────────────────────────────────────────────────────────────────────────────┐
-│ LAYER 1: HOST APPLICATION BRIDGE (Main Node.js Server Process)             │
-│                                                                            │
-│ • Manages worker thread lifecycles & resource boundaries                   │
-│ • Calculates untamperable usage metrics on the host thread                 │
-│ • Intercepts & routes database / system RPC calls (RPC_SEND)               │
-│ • Enforces hard memory ceilings & execution timeout timers                 │
-└─────────────────────────────────────┬──────────────────────────────────────┘
-                                      │
-                     In-Memory IPC Bridge (parentPort)
-                                      │
-┌─────────────────────────────────────▼──────────────────────────────────────┐
-│ LAYER 2: ISOLATED EXECUTION ENGINE (V8 Worker Thread Sandbox)              │
-│                                                                            │
-│ • Pure V8 execution thread evaluated directly from memory                  │
-│ • Exposes frozen, immutable global container namespace                     │
-│ • Encapsulates messaging bridges inside private closure scope              │
-│ • Overrides globalThis.fetch for network bandwidth metering                │
-└────────────────────────────────────────────────────────────────────────────┘
-```
-
-### Private IIFE Encapsulation
-
-All host communication primitives (`parentPort`), active request maps, and event listeners are encapsulated inside a private closure before user code is evaluated. Tenant scripts executed via `AsyncFunction("data", script)` have no access to the outer module scope, preventing interception or tampering with IPC bridges.
-
----
-
-## Why CoCreate Server Container?
-
-Traditional containerization solutions such as Docker or full virtual machines introduce significant cold-start latency and memory overhead, making them impractical for lightweight, high-frequency tenant scripts.
-
-Conversely, executing user code directly inside the primary Node.js process exposes global variables, unrestricted `process.env` access, and the possibility of blocking the host event loop.
-
-`@cocreate/container` bridges this gap using lightweight V8 worker thread isolates.
-
-### Features
-
-- **Sub-10ms Cold Starts:** Isolates are instantiated directly from in-memory source without disk access.
-- **Hard Memory Limits:** Configurable V8 heap limits prevent runaway scripts from impacting the host.
-- **Execution Timeouts:** Host-managed timers terminate stalled or infinite-loop executions automatically.
-- **Single Object API:** Every operation follows the CoCreate standard of accepting a single data object.
-
----
-
-## Unified Immutable Runtime Interface
-
-Scripts communicate with the host exclusively through a locked-down, read-only `container` interface.
-
-The global namespace is created using `Object.defineProperty()` with `writable: false` and `configurable: false`, then frozen using `Object.freeze()`.
-
-### Available Interface
-
-```javascript
-container.send(data);      // Execute RPC requests
-container.on(event, fn);   // Listen for host events
-```
-
-### Executing a Script
-
-```javascript
-const { organization_id, filter } = data;
-
-const result = await container.send({
-	method: "object.read",
-	array: "products",
-	object: {
-		category: filter
-	},
-	organization_id
-});
-
-return {
-	status: "success",
-	count: result.object.length
-};
-```
-
----
-
-## Untamperable Bandwidth Metering
-
-Execution billing is calculated entirely by the host process, ensuring tenant code cannot manipulate usage accounting.
-
-Billable usage combines:
-
-- Base isolate allocation cost
-- Input payload size
-- Output payload size
-- External network traffic performed through `fetch`
-
-### Billable Usage Formula
-
-\[
-B_{total}=B_{base}+\frac{D_{input}+D_{output}+D_{fetch}}{1024\times1024}
-\]
-
-Where:
-
-- **Base allocation:** 2 MB
-- **Input:** serialized request size
-- **Output:** serialized response size
-- **Fetch:** downloaded network payloads
-
-Every execution automatically records an immutable usage entry in the container ledger.
-
----
-
-## Host RPC Delegation & Child Isolate Spawning
-
-Since V8 worker isolates cannot directly create nested isolates, sub-container execution is delegated back to the host.
-
-```javascript
-const result = await container.send({
-	method: "container.send",
-	script: "return data.a + data.b;",
-	data: {
-		a: 15,
-		b: 25
-	},
-	organization_id: data.organization_id
-});
-```
-
-The host validates the tenant context, creates a sibling isolate, executes the request, and returns the result to the parent container.
-
----
-
-## Configuration
-
-Initialize the container engine during server startup.
-
-```javascript
-import serverContainer from "@cocreate/container";
-
-serverContainer.init(server);
-
-const response = await serverContainer.send({
-	script: `
-		const orders = await container.send({
-			method: "object.read",
-			array: "orders"
-		});
-
-		return {
-			total: orders.length
-		};
-	`,
-	organization_id: "org_654321",
-	memoryLimitMB: 128,
-	timeoutMs: 5000
-});
-
-console.log(response.result);
-console.log(response.usage);
-```
-
----
+`@cocreate/worker` runs JavaScript in native Node.js Worker Threads, browser Dedicated Workers, or browser SharedWorkers. Scripts receive their input as `data` and a proxy to the existing host application as `server` or `client`. Host methods execute in the original application process or tab; the worker does not initialize duplicate services.
 
 ## Installation
 
-### NPM
-
-```bash
-npm install @cocreate/container
+```sh
+npm install @cocreate/worker
 ```
 
-### Yarn
+The default import selects `src/server.js` in Node.js and `src/client.js` in browser builds:
 
-```bash
-yarn add @cocreate/container
+```js
+import worker from "@cocreate/worker";
 ```
 
----
+## Initialization
 
-## Announcements
+Initialize once with the existing host application object. CoCreate module composers can call `worker.init(server)` or `worker.init(client)` and expose the returned manager on that host.
 
-Release notes, security improvements, execution engine enhancements, and performance optimizations are available on GitHub:
+```js
+server.worker = worker.init(server); // Node.js
+client.worker = worker.init(client); // Browser
+```
 
-- https://github.com/CoCreateJS/container/releases
+## Execution
 
----
+`execute()` accepts one object with `script` and optional structured-cloneable `data`. The script runs as an async function, so it may return a value, omit a return value, use `await`, or return a Promise.
 
-## Roadmap
+```js
+const sum = await server.worker.execute({
+  script: "return data.a + data.b;",
+  data: { a: 10, b: 20 }
+}); // 30
 
-Upcoming capabilities include:
+const answer = await worker.execute({
+  script: `const result = await server.db.execute(data); return result;`,
+  data: { query: "..." }
+});
+```
 
-- **V8 Heap Snapshot Warm-Up:** Faster startup using precompiled heap snapshots.
-- **WebAssembly (Wasm) Isolation:** Secure execution of WebAssembly modules within isolated runtimes.
-- **Shared Runtime Pools:** Reusable worker pools to reduce initialization overhead.
-- **Execution Profiling:** Built-in CPU, memory, and execution statistics for sandbox workloads.
+Inside the script, the second argument is available as the named host proxy (`server` on Node.js, `client` in browsers). Nested method paths are resolved dynamically. Calls preserve the original method receiver, support concurrent requests, and return asynchronous results. Host exceptions are re-thrown in the worker with their name, message, and available stack.
 
----
+The worker does not copy the host object into the worker. Each operation crosses an asynchronous message bridge and runs on the original host context. Arguments and return values must be structured-cloneable; functions, symbols, and cyclic data are rejected by native serialization.
 
-## How to Contribute
+## Browser workers
 
-We welcome pull requests for performance improvements, security enhancements, documentation, and new adapters.
+By default, each call creates a Dedicated Worker, which is terminated when the execution resolves or rejects:
 
-Please review the contribution guide before submitting changes:
+```js
+const result = await client.worker.execute({
+  script: "return await client.send(data);",
+  data: { action: "refresh" }
+});
+```
 
-- https://github.com/CoCreateJS/container/blob/master/CONTRIBUTING.md
+Set `shared: true` to connect to a SharedWorker. The name and stable module URL form its browser-managed identity, so tabs at the same origin using the same name connect to the same worker. Different names create independent shared workers.
 
-To report bugs or request new features, please use GitHub Issues:
+```js
+await client.worker.execute({
+  shared: true,
+  name: "socket",
+  initialize: `globalThis.connections = new Map();`,
+  script: `
+    globalThis.connections.set(data.id, data.value);
+    return globalThis.connections.size;
+  `,
+  data: { id: "one", value: true }
+});
+```
 
-- https://github.com/CoCreateJS/container/issues
+The first execution that supplies `initialize` runs it once for that SharedWorker lifecycle. Its `initializeData` is passed as `data` during initialization. Later initialization values are ignored; later `script` and `data` values execute normally. Shared state can live on `globalThis`. Shared scripts can use `client.workerClients.ids()`, `client.workerClients.post(clientId, value)`, and `client.workerClients.broadcast(value)` to address connected ports. The embedding page can receive broadcasts by registering `worker.onMessage(callback)`; the callback receives the value and originating client ID.
 
----
+SharedWorker lifetime is controlled by the browser and remains independent of individual executions and tab closures. Ports are closed by the browser when their owning context exits. SharedWorker is unavailable in some browsers and contexts; requesting it there rejects with a clear unsupported-environment error.
 
-## About
+## Long-running work and cleanup
 
-`@cocreate/container` is designed, built, and maintained by the CoCreate Developer Experience Team.
+Execution duration is controlled by the script and native runtime. There is no module timeout. A pending Promise keeps its Dedicated Worker alive until it settles. Dedicated workers are terminated after completion, rejection, or communication failure. Shared workers remain available according to browser lifecycle rules.
 
-> [!NOTE]
-> Questions about sandbox execution, runtime isolation, usage metering, or custom execution environments can be discussed on GitHub Discussions or in the CoCreate Discord community.
->
-> GitHub Discussions:
-> https://github.com/CoCreateJS/container/discussions
+```js
+await client.worker.execute({
+  script: `await new Promise((resolve) => {
+    const socket = new WebSocket(data.url);
+    socket.addEventListener("close", resolve, { once: true });
+    socket.addEventListener("error", () => { socket.close(); resolve(); }, { once: true });
+  });`,
+  data: { url: "wss://example.com" }
+});
+```
 
-`@cocreate/container` is open source and funded by CoCreate. CoCreate names and logos are trademarks of CoCreate, LLC.
+Compilation errors, rejected promises, host operation errors, serialization failures, communication errors, and unexpected worker exits reject the execution Promise. Ordinary script exceptions are isolated to the worker and do not throw on the host event loop.
+
+## Isolation and resource limits
+
+Worker Threads and browser Workers run JavaScript on a separate execution thread with a separate global scope. This reduces event-loop interference, but it is not an operating-system security sandbox. Node workers share the server process and its process-level memory and native resources; worker count and script resource use can affect the process. Host API access is intentionally available through the proxy and retains the host application's authority. Browser workers have browser-native origin and API restrictions. SharedWorkers additionally share one worker global scope among same-origin tabs.
+
+## Service workers
+
+`@cocreate/service-worker` remains separate. It handles service-worker registration, fetch interception, caching, offline behavior, and browser-managed background events. CoCreate Worker provides general JavaScript execution in Worker Threads, Dedicated Workers, and SharedWorkers.
+
+## Compatibility
+
+The server entry requires Node.js with `node:worker_threads` and structured clone support. Browser execution requires module Worker support. Shared execution additionally requires native `SharedWorker` support and suitable origin/security configuration.
+
+## Links
+
+- Documentation: https://cocreatejs.com/docs/worker
+- Repository: https://github.com/CoCreateJS/worker
+- Issues: https://github.com/CoCreateJS/worker/issues

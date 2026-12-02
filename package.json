@@ -1,37 +1,45 @@
 {
-  "name": "@cocreate/container",
+  "name": "@cocreate/worker",
   "version": "1.0.0",
-  "description": "Hardened V8 isolated execution engine for CoCreate Server. Executes multi-tenant dynamic scripts inside sandboxed worker threads with untamperable host-side bandwidth metering and unified container interfaces.",
+  "description": "Unified native JavaScript worker execution for CoCreate clients and servers.",
   "keywords": [
     "cocreate",
     "cocreate-server",
-    "v8-isolate",
-    "sandbox",
+    "web-workers",
+    "shared-worker",
     "worker-threads",
     "multi-tenant",
-    "container",
+    "javascript-execution",
     "isolated-execution",
-    "dynamic-scripts",
-    "secure-sandbox",
     "bandwidth-metering"
   ],
   "type": "module",
-  "main": "./src/index.js",
+  "main": "./src/server.js",
+  "browser": "./src/client.js",
+  "exports": {
+    ".": {
+      "browser": "./src/client.js",
+      "node": "./src/server.js",
+      "default": "./src/server.js"
+    }
+  },
+  "scripts": {
+    "test": "node --test"
+  },
   "publishConfig": {
     "access": "public"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/CoCreateJS/container.git"
+    "url": "git+https://github.com/CoCreateJS/worker.git"
   },
   "author": "CoCreate LLC",
   "license": "AGPL-3.0",
-  "bugs": {
-    "url": "https://github.com/CoCreateJS/container/issues"
+  "engines": {
+    "node": ">=18"
   },
-  "homepage": "https://CoCreateJS.com/docs/container",
-  "scripts": {
-    "demo": "PORT=5000 node demo/server.js",
-    "test": "echo \"Error: no test specified\" && exit 1"
-  }
+  "bugs": {
+    "url": "https://github.com/CoCreateJS/worker/issues"
+  },
+  "homepage": "https://CoCreateJS.com/docs/worker"
 }
