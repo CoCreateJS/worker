@@ -3,7 +3,7 @@ import Core, { runWorkerEndpoint } from "./core.js";
 
 if (!isMainThread) runWorkerEndpoint(parentPort, workerData, "server");
 
-export default class ServerWorker extends Core {
+export class ServerWorker extends Core {
     createWorker(execution, limits) {
         if (execution.shared) throw new Error("SharedWorker execution is only available in browser environments");
 
@@ -33,3 +33,27 @@ export default class ServerWorker extends Core {
         // workerData starts the Node.js execution when the native worker is constructed.
     }
 }
+
+const instances = new WeakMap();
+
+/**
+ * Initializes the server Worker service for an application context.
+ * Repeated calls for the same context return the same service instance.
+ * @param {Object} context - The server context that Worker scripts can call through.
+ * @returns {Promise<ServerWorker>} The initialized Worker service.
+ */
+export async function init(context) {
+    if (!context || typeof context !== "object") {
+        throw new TypeError("Worker.init requires an application context object");
+    }
+
+    let instance = instances.get(context);
+    if (!instance) {
+        instance = new ServerWorker(context);
+        instances.set(context, instance);
+    }
+
+    return instance;
+}
+
+export default Object.freeze({ init });

@@ -13,11 +13,11 @@ The package entry is selected by the runtime: Node.js imports `src/server.js`, a
 ```js
 import Worker from "@cocreate/worker";
 
-server.worker = new Worker(server); // Node.js
+server.worker = await Worker.init(server); // Node.js
 client.worker = new Worker(client); // Browser
 ```
 
-Each Worker instance holds the exact application context supplied to its constructor. Host operations requested by worker scripts execute on that original context; services are not initialized again in the worker.
+The server entry exposes `Worker.init(context)`, which returns one Worker service per server context; repeated calls with the same context return that same instance. The browser entry keeps its separate client initialization contract. Host operations requested by worker scripts execute on the original application context; services are not initialized again in the worker.
 
 ## Execution payload
 

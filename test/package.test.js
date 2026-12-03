@@ -3,8 +3,11 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import Worker from "@cocreate/worker";
 
-test("default package import selects the server entry point in Node.js", async () => {
-    assert.equal(typeof new Worker({}).execute, "function");
+test("default package import initializes one server Worker service per context", async () => {
+    const context = {};
+    const worker = await Worker.init(context);
+    assert.equal(typeof worker.execute, "function");
+    assert.equal(await Worker.init(context), worker);
     assert.equal(import.meta.resolve("@cocreate/worker").endsWith("/src/server.js"), true);
 });
 

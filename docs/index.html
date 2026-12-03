@@ -14,7 +14,7 @@
 
       <h2>Initialize</h2>
       <pre><code>import Worker from "@cocreate/worker";
-server.worker = new Worker(server);</code></pre>
+server.worker = await Worker.init(server);</code></pre>
 
       <h2>Execute a CoCreate payload</h2>
       <pre><code>const result = await server.worker.execute({
