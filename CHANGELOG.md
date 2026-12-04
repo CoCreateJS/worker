@@ -1,3 +1,23 @@
+# [2.0.0](https://github.com/CoCreateJS/worker/compare/v1.0.0...v2.0.0) (2026-12-04)
+
+
+* feat!: use camelCase identity fields ([95ef375](https://github.com/CoCreateJS/worker/commit/95ef375fc5f3e68942e18e06d9f7be112a3621c3))
+
+
+### Bug Fixes
+
+* align container with server runtime ([92ec6ac](https://github.com/CoCreateJS/worker/commit/92ec6ac0306c5eb0a16d9281c88f4b273996cda1))
+
+
+### Features
+
+* introduce cross-platform worker execution ([4306e5a](https://github.com/CoCreateJS/worker/commit/4306e5a804b5a4c9f5cec1dbc00a657427b4bd05))
+
+
+### BREAKING CHANGES
+
+* Replace organization_id and user_id contracts with organizationId and userId.
+
 # 1.0.0 (2026-11-02)
 
 
