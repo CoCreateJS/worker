@@ -50,6 +50,6 @@
   },
   "homepage": "https://CoCreateJS.com/docs/worker",
   "dependencies": {
-    "@cocreate/utils": "^2.0.3"
+    "@cocreate/utils": "^3.0.0"
   }
 }
