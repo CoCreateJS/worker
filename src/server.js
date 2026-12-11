@@ -66,7 +66,7 @@ const instances = new WeakMap();
  * @param {Object} context - The server context that Worker scripts can call through.
  * @returns {Promise<ServerWorker>} The initialized Worker service.
  */
-export async function init(context, count) {
+export async function init(context) {
     if (!context || typeof context !== "object") {
         throw new TypeError("Worker.init requires an application context object");
     }
@@ -74,10 +74,10 @@ export async function init(context, count) {
     let instance = instances.get(context);
     if (!instance) {
         instance = new ServerWorker(context);
+        instance.configureForks(context.config?.get?.('workers'));
         instances.set(context, instance);
     }
 
-    if (arguments.length > 1) instance.configureForks(count);
     return instance;
 }
 
