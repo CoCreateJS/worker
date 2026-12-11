@@ -30,7 +30,7 @@ server.worker = await Worker.init(server);
 await server.worker.fork();
 ```
 
-Configure the fork count with `worker: { forks: 4 }` (`worker.forks`).
+Configure the fork count with `worker: { forks: 4 }` (`worker.forks`). An omitted count or `0` runs in single-process mode. Positive integers specify an exact fork count. Negative integers subtract from available CPU parallelism (clamped to zero); `-0` uses all available CPUs. Use the string `"-0"` when configuration passes through JSON or environment serialization, which may otherwise lose the negative-zero sign.
 
 Alternatively, `await server.worker.fork(4)` configures and starts four forks directly.
 An omitted count defaults to available CPU parallelism; zero (or false) runs the primary

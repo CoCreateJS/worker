@@ -69,7 +69,7 @@ export class Forks extends Map {
     configureWorkers(configuredWorkers) {
         const cpuCount = os.availableParallelism?.() ?? os.cpus().length;
         if (configuredWorkers === undefined || configuredWorkers === null || configuredWorkers === '') {
-            this.#config.workers = cpuCount;
+            this.#config.workers = 0;
         } else if (configuredWorkers === false || configuredWorkers === 'false') {
             this.#config.workers = 0;
         } else {
@@ -77,7 +77,7 @@ export class Forks extends Map {
             if (!Number.isInteger(parsedWorkers)) {
                 throw new TypeError('Worker count must be an integer, false, or unset.');
             }
-            this.#config.workers = parsedWorkers < 0
+            this.#config.workers = parsedWorkers < 0 || Object.is(parsedWorkers, -0)
                 ? Math.max(0, cpuCount + parsedWorkers)
                 : parsedWorkers;
         }
