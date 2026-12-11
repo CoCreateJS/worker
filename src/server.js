@@ -74,7 +74,7 @@ export async function init(context) {
     let instance = instances.get(context);
     if (!instance) {
         instance = new ServerWorker(context);
-        instance.configureForks(context.config?.get?.('workers'));
+        instance.configureForks(context.config?.get?.('worker.forks'));
         instances.set(context, instance);
     }
 

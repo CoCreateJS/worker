@@ -25,10 +25,12 @@ Node.js also supports persistent server processes through native cluster forks.
 Configure process roles before initializing role-specific services, then fork after startup:
 
 ```js
-server.worker = await Worker.init(server, server.config.get("workers"));
+server.worker = await Worker.init(server);
 // Initialize primary/worker services using server.isPrimary and server.isWorker.
 await server.worker.fork();
 ```
+
+Configure the fork count with `worker: { forks: 4 }` (`worker.forks`).
 
 Alternatively, `await server.worker.fork(4)` configures and starts four forks directly.
 An omitted count defaults to available CPU parallelism; zero (or false) runs the primary
