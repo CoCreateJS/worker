@@ -1,7 +1,7 @@
 {
   "name": "@cocreate/worker",
   "version": "2.0.2",
-  "description": "Cross-platform JavaScript worker execution using Node.js Worker Threads and browser Dedicated Workers or SharedWorkers, with isolated task execution, parallel processing and a consistent lifecycle API.",
+  "description": "Cross-platform JavaScript workers with native Node.js process forks, Worker Threads, browser Dedicated Workers and SharedWorkers, isolated execution and lifecycle management.",
   "keywords": [
     "cocreatejs",
     "javascript",

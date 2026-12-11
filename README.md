@@ -19,6 +19,33 @@ client.worker = new Worker(client); // Browser
 
 The server entry exposes `Worker.init(context)`, which returns one Worker service per server context; repeated calls with the same context return that same instance. The browser entry keeps its separate client initialization contract. Host operations requested by worker scripts execute on the original application context; services are not initialized again in the worker.
 
+## Server process forks
+
+Node.js also supports persistent server processes through native cluster forks.
+Configure process roles before initializing role-specific services, then fork after startup:
+
+```js
+server.worker = await Worker.init(server, server.config.get("workers"));
+// Initialize primary/worker services using server.isPrimary and server.isWorker.
+await server.worker.fork();
+```
+
+Alternatively, `await server.worker.fork(4)` configures and starts four forks directly.
+An omitted count defaults to available CPU parallelism; zero (or false) runs the primary
+as a worker; negative counts subtract from available parallelism, clamped to zero.
+Only the primary creates forks. The existing server entry point is executed in each fork.
+
+`server.worker.forks` tracks persistent process records by numeric worker ID.
+`server.worker.threads` is the existing execution Map (also accessible directly through
+`server.worker.get(id)`). The two registries remain separate to avoid ID collisions.
+Configuring forks exposes the process registry as `server.workers` for server services.
+Calling `Worker.init(server)` without a count does not replace an existing server worker
+registry until forks are configured. Existing thread execution is unchanged.
+
+Forks retain the existing CoCreate server lifecycle integration (readiness, State,
+awareness, respawn and graceful SIGTERM). No application IPC protocol is introduced.
+The server entry point remains responsible for initializing its services.
+
 ## Execution payload
 
 Call `execute()` with the standard CoCreate payload. `worker.script` is the only required execution property:

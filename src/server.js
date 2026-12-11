@@ -1,9 +1,33 @@
 import { Worker as NativeWorker, isMainThread, parentPort, workerData } from "node:worker_threads";
 import Core, { runWorkerEndpoint } from "./core.js";
+import Forks from "./forks.js";
 
 if (!isMainThread) runWorkerEndpoint(parentPort, workerData, "server");
 
 export class ServerWorker extends Core {
+    #configured = false;
+
+    constructor(context) {
+        super(context);
+        this.forks = new Forks(context);
+        this.threads = this;
+    }
+
+    configureForks(count) {
+        if (!isMainThread) throw new Error("Server forks must be configured on the main thread");
+        if (this.forks.size) throw new Error("Cannot reconfigure active server forks");
+        this.forks.configureWorkers(count);
+        this.context.workers = this.forks;
+        this.#configured = true;
+        return this;
+    }
+
+    async fork(count) {
+        if (arguments.length || !this.#configured) this.configureForks(count);
+        await this.forks.fork();
+        return this.forks;
+    }
+
     createWorker(execution, limits) {
         if (execution.shared) throw new Error("SharedWorker execution is only available in browser environments");
 
@@ -42,7 +66,7 @@ const instances = new WeakMap();
  * @param {Object} context - The server context that Worker scripts can call through.
  * @returns {Promise<ServerWorker>} The initialized Worker service.
  */
-export async function init(context) {
+export async function init(context, count) {
     if (!context || typeof context !== "object") {
         throw new TypeError("Worker.init requires an application context object");
     }
@@ -53,6 +77,7 @@ export async function init(context) {
         instances.set(context, instance);
     }
 
+    if (arguments.length > 1) instance.configureForks(count);
     return instance;
 }
 
