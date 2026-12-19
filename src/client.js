@@ -16,19 +16,18 @@ export class ClientWorker extends Core {
     }
 
     createWorker(execution, limits) {
-        const url = new URL("./client.js", import.meta.url);
         if (execution.shared) {
             if (typeof SharedWorker === "undefined") throw new Error("SharedWorker is not supported in this browser");
             const options = { type: "module", name: String(execution.name || "cocreate-worker") };
             if (execution.extendedLifetime === true) options.extendedLifetime = true;
-            const worker = new SharedWorker(url, options);
+            const worker = new SharedWorker(new URL("./client.js", import.meta.url), options);
             this.sharedWorkers.add(worker);
             return worker;
         }
         if (typeof Worker === "undefined") throw new Error("Web Workers are unavailable in this environment");
         const options = { type: "module" };
         if (execution.name != null) options.name = String(execution.name);
-        return new Worker(url, options);
+        return new Worker(new URL("./client.js", import.meta.url), options);
     }
 
     supportsLimit(name, workerConfig) {
