@@ -63,11 +63,19 @@ if (isSharedWorkerScope) {
     globalThis.addEventListener("message", (event) => {
         if (event.data?.type === "execute") runWorkerEndpoint(globalThis, event.data, "client");
     });
-} else if (typeof window !== "undefined") {
-    window.CoCreate = window.CoCreate || {};
-    if (!(window.CoCreate.worker instanceof ClientWorker)) {
-        window.CoCreate.worker = new ClientWorker(window.CoCreate);
-    }
 }
 
-export default typeof window !== "undefined" ? window.CoCreate.worker : ClientWorker;
+let worker;
+
+export async function init() {
+    return worker;
+}
+
+if (typeof window !== "undefined") {
+    window.CoCreate ??= {};
+    worker = window.CoCreate.worker instanceof ClientWorker
+        ? window.CoCreate.worker
+        : new ClientWorker(window.CoCreate);
+}
+
+export default typeof window !== "undefined" ? worker : ClientWorker;
