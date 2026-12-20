@@ -59,10 +59,12 @@ function sendRuntimeMessage(endpoint, message) {
     endpoint.postMessage(message);
 }
 
+let publishSyncResult;
+
 async function writeSyncResult(memory, capacity, result, status) {
     try {
-        const transport = await import("./sync.js");
-        await transport.writeSyncResult(memory, capacity, result, status);
+        publishSyncResult ??= (await import("./sync.js")).writeSyncResult;
+        publishSyncResult(memory, capacity, result, status);
     } catch {
         Atomics.store(memory.state, 0, 4);
     }
