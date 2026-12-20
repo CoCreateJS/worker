@@ -87,14 +87,11 @@ export class ClientWorker extends Core {
         const state = this.syncWorker;
         if (!state?.prepared) throw new Error("Synchronous execution requires awaiting worker.prepareSync()");
         const options = config.worker;
-        if (typeof options.script !== "string") throw new TypeError("config.worker.script must be a string");
         if (options.shared || options.initialize != null || options.initializeData != null)
             throw new TypeError("Synchronous execution requires a dedicated worker without shared initialization");
-        this.validateLimits(options.limits, options);
+        const execution = this.prepareExecution(config);
         const timeout = options.limits?.time ?? 1000;
         const capacity = options.capacity ?? 65536;
-        const transfer = options.transfer ?? options.transferList ?? [];
-        if (!Array.isArray(transfer)) throw new TypeError("config.worker.transfer must be an array");
         if (!Number.isSafeInteger(capacity) || capacity < 1 || capacity > 16777216)
             throw new RangeError("Invalid synchronous result capacity");
         if (!state.memory || state.memory.bytes.length < capacity) {
@@ -106,10 +103,7 @@ export class ClientWorker extends Core {
         Atomics.store(memory.state, 0, 0);
         const deadline = performance.now() + timeout;
         this.startExecution({ endpoint: state.worker, config }, {
-            executionId: options.id ?? uid(),
-            script: options.script,
-            data: options.data,
-            transfer,
+            ...execution,
             sync: true,
             capacity,
             buffer: memory.sent ? undefined : memory.buffer
