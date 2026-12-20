@@ -59,19 +59,13 @@ function sendRuntimeMessage(endpoint, message) {
     endpoint.postMessage(message);
 }
 
-async function writeSyncResult({ state, bytes }, capacity, result, status) {
+async function writeSyncResult(memory, capacity, result, status) {
     try {
-        const { serialize } = await import("./serialize.js");
-        const encoded = serialize(result);
-        if (encoded.length > capacity || encoded.length > bytes.length) status = 3;
-        else {
-            bytes.set(encoded);
-            Atomics.store(state, 1, encoded.length);
-        }
+        const transport = await import("./sync.js");
+        await transport.writeSyncResult(memory, capacity, result, status);
     } catch {
-        status = 4;
+        Atomics.store(memory.state, 0, 4);
     }
-    Atomics.store(state, 0, status);
 }
 
 function bindRuntimeEndpoint(endpoint, callback) {
