@@ -237,6 +237,8 @@ export default class Core extends Map {
     }
 
     async execute(config) {
+        if (config?.worker?.sync === true)
+            throw new Error("Synchronous execution is not supported in this worker environment");
         const execution = this.prepareExecution(config);
         const workerConfig = config.worker;
         const id = execution.executionId;
