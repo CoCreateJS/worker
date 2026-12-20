@@ -33,16 +33,42 @@ export class ClientWorker extends Core {
     }
 
     prepareSync(options) {
+        if (this.syncLoading) return this.syncLoading.ready;
         if (this.syncModule) return this.syncModule.prepareSync.call(this, options);
-        if (this.syncLoading) return this.syncLoading;
-        const loading = import("./sync.js").then(module => {
-            if (this.syncLoading !== loading) throw new Error("Worker preparation cancelled");
-            this.syncModule = module;
-            return module.prepareSync.call(this, options);
-        }).finally(() => {
-            if (this.syncLoading === loading) this.syncLoading = undefined;
+        const { timeout = 5000 } = options ?? {};
+        if (globalThis.crossOriginIsolated !== true || typeof SharedArrayBuffer !== "function")
+            return Promise.reject(new Error("Synchronous execution requires cross-origin isolation"));
+        if (!Number.isFinite(timeout) || timeout <= 0)
+            return Promise.reject(new RangeError("Invalid worker preparation timeout"));
+
+        const deadline = performance.now() + timeout;
+        const loading = this.syncLoading = {};
+        loading.ready = new Promise((resolve, reject) => {
+            const finish = (error) => {
+                clearTimeout(timer);
+                if (this.syncLoading === loading) this.syncLoading = undefined;
+                if (error) reject(error);
+                else resolve();
+            };
+            loading.cancel = finish;
+            const timer = setTimeout(() => {
+                finish(new Error("Worker preparation timed out"));
+                this.syncModule?.closeSync.call(this);
+            }, timeout);
+            import("./sync.js").then(module => {
+                if (this.syncLoading !== loading) return;
+                const remaining = deadline - performance.now();
+                if (remaining <= 0) {
+                    finish(new Error("Worker preparation timed out"));
+                    return;
+                }
+                this.syncModule = module;
+                return module.prepareSync.call(this, { timeout: remaining }).then(
+                    () => finish(), finish
+                );
+            }).catch(finish);
         });
-        return this.syncLoading = loading;
+        return loading.ready;
     }
 
     execute(config) {
@@ -56,7 +82,7 @@ export class ClientWorker extends Core {
     }
 
     closeSync() {
-        this.syncLoading = undefined;
+        this.syncLoading?.cancel(new Error("Worker preparation cancelled"));
         this.syncModule?.closeSync.call(this);
     }
 
