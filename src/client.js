@@ -86,6 +86,16 @@ export class ClientWorker extends Core {
     executeSync(config) {
         const state = this.syncWorker;
         if (!state?.prepared) throw new Error("Synchronous execution requires awaiting worker.prepareSync()");
+        if (this.syncExecuting) throw new Error("Synchronous worker execution is already active");
+        this.syncExecuting = true;
+        try {
+            return this.runSync(config, state);
+        } finally {
+            this.syncExecuting = false;
+        }
+    }
+
+    runSync(config, state) {
         const options = config.worker;
         if (options.shared || options.initialize != null || options.initializeData != null)
             throw new TypeError("Synchronous execution requires a dedicated worker without shared initialization");
@@ -108,6 +118,7 @@ export class ClientWorker extends Core {
             capacity,
             buffer: memory.sent ? undefined : memory.buffer
         });
+        if (this.syncWorker !== state) throw new Error("Synchronous worker was closed during dispatch");
         memory.sent = true;
         let status;
         let polls = 0;
