@@ -175,7 +175,11 @@ if (isSharedWorkerScope) {
 
 let worker;
 
-export async function init() {
+export async function init(options) {
+    if (options?.sync === true) {
+        if (!worker) throw new Error("Synchronous initialization requires a browser worker instance");
+        await worker.prepareSync(options);
+    }
     return worker;
 }
 
