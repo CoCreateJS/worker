@@ -5,8 +5,10 @@ export class ClientWorker extends Core {
     constructor(context) {
         super(context);
         this.sharedWorkers = new Set();
+        this.syncWorker = undefined;
         this.clientId = context.clientId ?? context.id ?? context.client?.id ?? uid();
         this._onPageHide = () => {
+            this.closeSync();
             for (const nativeWorker of [...this.sharedWorkers]) {
                 try { nativeWorker.port.postMessage({ type: "disconnect", clientId: this.clientId }); } catch (_) {}
                 nativeWorker.port.close();
@@ -28,6 +30,55 @@ export class ClientWorker extends Core {
         const options = { type: "module" };
         if (execution.name != null) options.name = String(execution.name);
         return new Worker(new URL("./client.js", import.meta.url), options);
+    }
+
+    prepareSync({ timeout = 5000 } = {}) {
+        if (this.syncWorker) return this.syncWorker.ready;
+        if (globalThis.crossOriginIsolated !== true || typeof SharedArrayBuffer !== "function")
+            return Promise.reject(new Error("Synchronous execution requires cross-origin isolation"));
+        if (!Number.isFinite(timeout) || timeout <= 0)
+            return Promise.reject(new RangeError("Invalid worker preparation timeout"));
+
+        let nativeWorker;
+        try { nativeWorker = this.createWorker({ shared: false }, {}); }
+        catch (error) { return Promise.reject(error); }
+
+        const state = this.syncWorker = { worker: nativeWorker };
+        state.ready = new Promise((resolve, reject) => {
+            const cleanup = () => {
+                clearTimeout(timer);
+                nativeWorker.removeEventListener("message", onReady);
+                state.cancel = undefined;
+            };
+            const fail = (error) => {
+                cleanup();
+                if (this.syncWorker === state) this.closeSync();
+                reject(error);
+            };
+            const onReady = (event) => {
+                if (event.data?.type !== "ready") return;
+                cleanup();
+                state.prepared = true;
+                resolve();
+            };
+            const timer = setTimeout(() => fail(new Error("Worker preparation timed out")), timeout);
+            state.cancel = fail;
+            nativeWorker.addEventListener("message", onReady);
+            nativeWorker.addEventListener("error", () => {
+                if (this.syncWorker !== state) return;
+                if (state.prepared) this.closeSync();
+                else fail(new Error("Worker preparation failed"));
+            });
+        });
+        return state.ready;
+    }
+
+    closeSync() {
+        const state = this.syncWorker;
+        if (!state) return;
+        this.syncWorker = undefined;
+        state.cancel?.(new Error("Worker preparation cancelled"));
+        state.worker.terminate();
     }
 
     supportsLimit(name, workerConfig) {
