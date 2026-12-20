@@ -1,3 +1,5 @@
+import { serialize, deserialize } from "./serialize.js";
+
 export function prepareSync({ timeout = 5000 } = {}) {
     if (this.syncWorker) return this.syncWorker.ready;
     if (globalThis.crossOriginIsolated !== true || typeof SharedArrayBuffer !== "function")
@@ -24,13 +26,10 @@ export function prepareSync({ timeout = 5000 } = {}) {
         const onReady = (event) => {
             if (event.data?.type !== "ready") return;
             nativeWorker.removeEventListener("message", onReady);
-            import("./serialize.js").then(({ deserialize }) => {
-                if (this.syncWorker !== state) return;
-                cleanup();
-                state.deserialize = deserialize;
-                state.prepared = true;
-                resolve();
-            }, fail);
+            if (this.syncWorker !== state) return;
+            cleanup();
+            state.prepared = true;
+            resolve();
         };
         const timer = setTimeout(() => fail(new Error("Worker preparation timed out")), timeout);
         state.cancel = fail;
@@ -56,13 +55,13 @@ export function executeSync(config) {
     if (this.syncExecuting) throw new Error("Synchronous worker execution is already active");
     this.syncExecuting = true;
     try {
-        return this.runSync(config, state);
+        return runSync.call(this, config, state);
     } finally {
         this.syncExecuting = false;
     }
 }
 
-export function runSync(config, state) {
+function runSync(config, state) {
     const options = config.worker;
     if (options.shared || options.initialize != null || options.initializeData != null)
         throw new TypeError("Synchronous execution requires a dedicated worker without shared initialization");
@@ -104,7 +103,7 @@ export function runSync(config, state) {
     }
     let result;
     try {
-        result = state.deserialize(memory.bytes.subarray(0, length));
+        result = deserialize(memory.bytes.subarray(0, length));
     } catch (error) {
         this.closeSync();
         throw error;
@@ -122,9 +121,8 @@ export function closeSync() {
     state.worker.terminate();
 }
 
-export async function writeSyncResult({ state, bytes }, capacity, result, status) {
+export function writeSyncResult({ state, bytes }, capacity, result, status) {
     try {
-        const { serialize } = await import("./serialize.js");
         const encoded = serialize(result);
         if (encoded.length > capacity || encoded.length > bytes.length) status = 3;
         else {
