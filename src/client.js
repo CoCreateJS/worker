@@ -69,11 +69,17 @@ export class ClientWorker extends Core {
             const timer = setTimeout(() => fail(new Error("Worker preparation timed out")), timeout);
             state.cancel = fail;
             nativeWorker.addEventListener("message", onReady);
-            nativeWorker.addEventListener("error", () => {
+            const onFailure = () => {
                 if (this.syncWorker !== state) return;
                 if (state.prepared) this.closeSync();
                 else fail(new Error("Worker preparation failed"));
-            });
+            };
+            nativeWorker.addEventListener("error", onFailure);
+            nativeWorker.addEventListener("messageerror", onFailure);
+            state.detach = () => {
+                nativeWorker.removeEventListener("error", onFailure);
+                nativeWorker.removeEventListener("messageerror", onFailure);
+            };
         });
         return state.ready;
     }
@@ -131,9 +137,17 @@ export class ClientWorker extends Core {
         if (status === 3) throw new RangeError("Synchronous result exceeds shared memory capacity");
         if (status === 4) throw new Error("Synchronous worker could not serialize the result");
         const length = Atomics.load(memory.state, 1);
-        if ((status !== 1 && status !== 2) || length < 4 || length > capacity)
+        if ((status !== 1 && status !== 2) || length < 4 || length > capacity) {
+            this.closeSync();
             throw new Error("Invalid synchronous worker response");
-        const result = state.deserialize(memory.bytes.subarray(0, length));
+        }
+        let result;
+        try {
+            result = state.deserialize(memory.bytes.subarray(0, length));
+        } catch (error) {
+            this.closeSync();
+            throw error;
+        }
         if (status === 2) throw result;
         return result;
     }
@@ -143,6 +157,7 @@ export class ClientWorker extends Core {
         if (!state) return;
         this.syncWorker = undefined;
         state.cancel?.(new Error("Worker preparation cancelled"));
+        state.detach?.();
         state.worker.terminate();
     }
 
