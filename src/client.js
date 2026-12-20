@@ -57,9 +57,14 @@ export class ClientWorker extends Core {
             };
             const onReady = (event) => {
                 if (event.data?.type !== "ready") return;
-                cleanup();
-                state.prepared = true;
-                resolve();
+                nativeWorker.removeEventListener("message", onReady);
+                import("./serialize.js").then(({ deserialize }) => {
+                    if (this.syncWorker !== state) return;
+                    cleanup();
+                    state.deserialize = deserialize;
+                    state.prepared = true;
+                    resolve();
+                }, fail);
             };
             const timer = setTimeout(() => fail(new Error("Worker preparation timed out")), timeout);
             state.cancel = fail;
@@ -71,6 +76,62 @@ export class ClientWorker extends Core {
             });
         });
         return state.ready;
+    }
+
+    execute(config) {
+        if (config?.worker?.sync === true) return this.executeSync(config);
+        return super.execute(config);
+    }
+
+    executeSync(config) {
+        const state = this.syncWorker;
+        if (!state?.prepared) throw new Error("Synchronous execution requires awaiting worker.prepareSync()");
+        const options = config.worker;
+        if (typeof options.script !== "string") throw new TypeError("config.worker.script must be a string");
+        if (options.shared || options.initialize != null || options.initializeData != null)
+            throw new TypeError("Synchronous execution requires a dedicated worker without shared initialization");
+        this.validateLimits(options.limits, options);
+        const timeout = options.limits?.time ?? 1000;
+        const capacity = options.capacity ?? 65536;
+        const transfer = options.transfer ?? options.transferList ?? [];
+        if (!Array.isArray(transfer)) throw new TypeError("config.worker.transfer must be an array");
+        if (!Number.isSafeInteger(capacity) || capacity < 1 || capacity > 16777216)
+            throw new RangeError("Invalid synchronous result capacity");
+        if (!state.memory || state.memory.bytes.length < capacity) {
+            const buffer = new SharedArrayBuffer(8 + capacity);
+            state.memory = { buffer, state: new Int32Array(buffer, 0, 2), bytes: new Uint8Array(buffer, 8), sent: false };
+        }
+        const memory = state.memory;
+        Atomics.store(memory.state, 1, 0);
+        Atomics.store(memory.state, 0, 0);
+        const deadline = performance.now() + timeout;
+        this.post(state.worker, {
+            type: "execute",
+            executionId: options.id ?? uid(),
+            clientId: config.clientId ?? this.clientId,
+            script: options.script,
+            data: options.data,
+            sync: true,
+            capacity,
+            buffer: memory.sent ? undefined : memory.buffer
+        }, transfer);
+        memory.sent = true;
+        let status;
+        let polls = 0;
+        while ((status = Atomics.load(memory.state, 0)) === 0) {
+            if ((polls++ & 63) === 0 && performance.now() >= deadline) {
+                this.closeSync();
+                throw new Error("Synchronous worker execution timed out");
+            }
+        }
+        if (status === 3) throw new RangeError("Synchronous result exceeds shared memory capacity");
+        if (status === 4) throw new Error("Synchronous worker could not serialize the result");
+        const length = Atomics.load(memory.state, 1);
+        if ((status !== 1 && status !== 2) || length < 4 || length > capacity)
+            throw new Error("Invalid synchronous worker response");
+        const result = state.deserialize(memory.bytes.subarray(0, length));
+        if (status === 2) throw result;
+        return result;
     }
 
     closeSync() {
