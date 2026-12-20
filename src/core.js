@@ -197,7 +197,7 @@ export default class Core extends Map {
         this._messageListeners = new Set();
     }
 
-    async execute(config) {
+    prepareExecution(config) {
         if (!config || typeof config !== "object" || Array.isArray(config)) throw new TypeError("worker.execute requires a payload object");
         if (!config.worker || typeof config.worker !== "object" || Array.isArray(config.worker)) throw new TypeError("worker.execute requires a worker object");
         const workerConfig = config.worker;
@@ -233,6 +233,13 @@ export default class Core extends Map {
             extendedLifetime: workerConfig.extendedLifetime,
             transfer
         };
+        return execution;
+    }
+
+    async execute(config) {
+        const execution = this.prepareExecution(config);
+        const workerConfig = config.worker;
+        const id = execution.executionId;
         const nativeWorker = this.createWorker(execution, workerConfig.limits || {});
         const state = { id, worker: nativeWorker, config, endpoint: null, pending: new Map(), settled: false, timer: null, resolve: null, reject: null };
         this.set(id, { worker: nativeWorker, config });
