@@ -59,6 +59,21 @@ function sendRuntimeMessage(endpoint, message) {
     endpoint.postMessage(message);
 }
 
+async function writeSyncResult({ state, bytes }, capacity, result, status) {
+    try {
+        const { serialize } = await import("./serialize.js");
+        const encoded = serialize(result);
+        if (encoded.length > capacity || encoded.length > bytes.length) status = 3;
+        else {
+            bytes.set(encoded);
+            Atomics.store(state, 1, encoded.length);
+        }
+    } catch {
+        status = 4;
+    }
+    Atomics.store(state, 0, status);
+}
+
 function bindRuntimeEndpoint(endpoint, callback) {
     const receive = (event) => callback(event?.data ?? event);
     if (typeof endpoint.addEventListener === "function") {
@@ -77,6 +92,7 @@ function bindRuntimeEndpoint(endpoint, callback) {
  * The endpoint belongs to one execution in dedicated mode, or one tab/port in shared mode.
  */
 export function runWorkerEndpoint(endpoint, initialMessage, contextName, { shared = false } = {}) {
+    let syncMemory;
     let requestNumber = 0;
     const pending = new Map();
     let clients = sharedClients.get(globalThis);
@@ -100,9 +116,17 @@ export function runWorkerEndpoint(endpoint, initialMessage, contextName, { share
     }) : undefined;
 
     async function execute(message) {
-        const { executionId, clientId, script, data, initialize, initializeData } = message;
+        const { executionId, clientId, script, data, initialize, initializeData, sync, buffer, capacity } = message;
+        if (sync && buffer instanceof SharedArrayBuffer) {
+            syncMemory = { state: new Int32Array(buffer, 0, 2), bytes: new Uint8Array(buffer, 8) };
+        }
+        const memory = sync ? syncMemory : undefined;
+        if (sync && !memory) return;
         if (shared) clients.set(endpoint, clientId);
-        const host = createHostProxy((path, args) => sendHostRequest(executionId, clientId, path, args),
+        const host = createHostProxy((path, args) => {
+            if (sync) throw new Error("Synchronous worker execution cannot call the blocked host");
+            return sendHostRequest(executionId, clientId, path, args);
+        },
             shared ? Object.freeze({
                 ids: workerClients.ids,
                 broadcast: (value) => workerClients.broadcast(value, clientId),
@@ -136,9 +160,13 @@ export function runWorkerEndpoint(endpoint, initialMessage, contextName, { share
             }
 
             const result = await executionFunction(script, contextName)(data, host);
-            sendRuntimeMessage(endpoint, { type: "result", executionId, result });
+            if (sync) await writeSyncResult(memory, capacity, result, 1);
+            else sendRuntimeMessage(endpoint, { type: "result", executionId, result });
         } catch (error) {
-            try { sendRuntimeMessage(endpoint, { type: "error", executionId, error: serializeError(error) }); } catch (_) {}
+            if (sync) await writeSyncResult(memory, capacity, error, 2);
+            else {
+                try { sendRuntimeMessage(endpoint, { type: "error", executionId, error: serializeError(error) }); } catch (_) {}
+            }
         }
     }
 
