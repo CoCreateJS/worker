@@ -105,16 +105,15 @@ export class ClientWorker extends Core {
         Atomics.store(memory.state, 1, 0);
         Atomics.store(memory.state, 0, 0);
         const deadline = performance.now() + timeout;
-        this.post(state.worker, {
-            type: "execute",
+        this.startExecution({ endpoint: state.worker, config }, {
             executionId: options.id ?? uid(),
-            clientId: config.clientId ?? this.clientId,
             script: options.script,
             data: options.data,
+            transfer,
             sync: true,
             capacity,
             buffer: memory.sent ? undefined : memory.buffer
-        }, transfer);
+        });
         memory.sent = true;
         let status;
         let polls = 0;
@@ -156,7 +155,12 @@ export class ClientWorker extends Core {
             script: execution.script,
             data: execution.data,
             initialize: execution.initialize,
-            initializeData: execution.initializeData
+            initializeData: execution.initializeData,
+            ...(execution.sync ? {
+                sync: true,
+                capacity: execution.capacity,
+                buffer: execution.buffer
+            } : {})
         }, execution.transfer);
     }
 
