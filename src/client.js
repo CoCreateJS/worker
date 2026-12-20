@@ -1,4 +1,3 @@
-import { prepareSync, executeSync, runSync, closeSync } from "./sync.js";
 import Core, { runWorkerEndpoint } from "./core.js";
 import { uid } from "@cocreate/utils";
 
@@ -34,7 +33,16 @@ export class ClientWorker extends Core {
     }
 
     prepareSync(options) {
-        return prepareSync.call(this, options);
+        if (this.syncModule) return this.syncModule.prepareSync.call(this, options);
+        if (this.syncLoading) return this.syncLoading;
+        const loading = import("./sync.js").then(module => {
+            if (this.syncLoading !== loading) throw new Error("Worker preparation cancelled");
+            this.syncModule = module;
+            return module.prepareSync.call(this, options);
+        }).finally(() => {
+            if (this.syncLoading === loading) this.syncLoading = undefined;
+        });
+        return this.syncLoading = loading;
     }
 
     execute(config) {
@@ -43,15 +51,17 @@ export class ClientWorker extends Core {
     }
 
     executeSync(config) {
-        return executeSync.call(this, config);
+        if (!this.syncModule) throw new Error("Synchronous execution requires awaiting worker.prepareSync()");
+        return this.syncModule.executeSync.call(this, config);
     }
 
     runSync(config, state) {
-        return runSync.call(this, config, state);
+        return this.syncModule.runSync.call(this, config, state);
     }
 
     closeSync() {
-        return closeSync.call(this);
+        this.syncLoading = undefined;
+        this.syncModule?.closeSync.call(this);
     }
 
     supportsLimit(name, workerConfig) {
