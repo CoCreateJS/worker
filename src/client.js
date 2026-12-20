@@ -55,10 +55,6 @@ export class ClientWorker extends Core {
         return this.syncModule.executeSync.call(this, config);
     }
 
-    runSync(config, state) {
-        return this.syncModule.runSync.call(this, config, state);
-    }
-
     closeSync() {
         this.syncLoading = undefined;
         this.syncModule?.closeSync.call(this);
