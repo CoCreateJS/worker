@@ -59,9 +59,8 @@ if (isSharedWorkerScope) {
         for (const port of event.ports) runWorkerEndpoint(port, null, "client", { shared: true });
     };
 } else if (isDedicatedWorkerScope) {
-    globalThis.addEventListener("message", (event) => {
-        if (event.data?.type === "execute") runWorkerEndpoint(globalThis, event.data, "client");
-    });
+    runWorkerEndpoint(globalThis, null, "client");
+    setTimeout(() => globalThis.postMessage({ type: "ready" }), 0);
 }
 
 let worker;
