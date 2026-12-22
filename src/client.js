@@ -126,7 +126,11 @@ if (isSharedWorkerScope) {
 
 let worker;
 
-export async function init(options) {
+export async function init(options = {
+    sync: typeof window !== "undefined" &&
+        globalThis.crossOriginIsolated === true &&
+        typeof SharedArrayBuffer === "function"
+}) {
     if (options?.sync === true) {
         if (!worker) throw new Error("Synchronous initialization requires a browser worker instance");
         await worker.prepareSync(options);
