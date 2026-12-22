@@ -194,51 +194,48 @@ export default class Core extends Map {
     }
 
     prepareExecution(config) {
-        if (!config || typeof config !== "object" || Array.isArray(config)) throw new TypeError("worker.execute requires a payload object");
-        if (!config.worker || typeof config.worker !== "object" || Array.isArray(config.worker)) throw new TypeError("worker.execute requires a worker object");
-        const workerConfig = config.worker;
-        if (typeof workerConfig.script !== "string") throw new TypeError("config.worker.script must be a string");
-        const transfer = workerConfig.transfer ?? workerConfig.transferList ?? [];
-        if (!Array.isArray(transfer)) throw new TypeError("config.worker.transfer must be an array of transferable objects");
-        this.validateLimits(workerConfig.limits, workerConfig);
+        if (!config || typeof config !== "object" || Array.isArray(config)) throw new TypeError("worker.execute requires an options object");
+        if (typeof config.script !== "string") throw new TypeError("options.script must be a string");
+        const transfer = config.transfer ?? config.transferList ?? [];
+        if (!Array.isArray(transfer)) throw new TypeError("options.transfer must be an array of transferable objects");
+        this.validateLimits(config.limits, config);
 
-        const suppliedId = workerConfig.id;
+        const suppliedId = config.id;
         let id = suppliedId;
         if (id == null) {
             do { id = uid(); } while (this.has(id));
-            workerConfig.id = id;
+            config.id = id;
         } else {
-            if ((typeof id !== "string" && typeof id !== "number") || id === "") throw new TypeError("config.worker.id must be a non-empty string or number");
+            if ((typeof id !== "string" && typeof id !== "number") || id === "") throw new TypeError("options.id must be a non-empty string or number");
             if (this.has(id)) throw new Error(`Worker execution id ${id} is already active`);
         }
 
-        workerConfig.created ??= {};
-        if (typeof workerConfig.created !== "object" || Array.isArray(workerConfig.created)) throw new TypeError("config.worker.created must be an object");
-        workerConfig.created.on ??= config.timestamp ?? Date.now();
-        workerConfig.created.by ??= config.userId ?? config.clientId ?? config.serverId ??
+        config.created ??= {};
+        if (typeof config.created !== "object" || Array.isArray(config.created)) throw new TypeError("options.created must be an object");
+        config.created.on ??= config.timestamp ?? Date.now();
+        config.created.by ??= config.userId ?? config.clientId ?? config.serverId ??
             this.context.userId ?? this.context.clientId ?? this.context.serverId ?? this.context.id;
 
         const execution = {
             executionId: id,
-            script: workerConfig.script,
-            data: workerConfig.data,
-            initialize: workerConfig.initialize,
-            initializeData: workerConfig.initializeData,
-            shared: Boolean(workerConfig.shared),
-            name: workerConfig.name,
-            extendedLifetime: workerConfig.extendedLifetime,
+            script: config.script,
+            data: config.data,
+            initialize: config.initialize,
+            initializeData: config.initializeData,
+            shared: Boolean(config.shared),
+            name: config.name,
+            extendedLifetime: config.extendedLifetime,
             transfer
         };
         return execution;
     }
 
     async execute(config) {
-        if (config?.worker?.sync === true)
+        if (config?.sync === true)
             throw new Error("Synchronous execution is not supported in this worker environment");
         const execution = this.prepareExecution(config);
-        const workerConfig = config.worker;
         const id = execution.executionId;
-        const nativeWorker = this.createWorker(execution, workerConfig.limits || {});
+        const nativeWorker = this.createWorker(execution, config.limits || {});
         const state = { id, worker: nativeWorker, config, endpoint: null, pending: new Map(), settled: false, timer: null, resolve: null, reject: null };
         this.set(id, { worker: nativeWorker, config });
         activeState.get(this).set(id, state);
@@ -247,8 +244,8 @@ export default class Core extends Map {
         try {
             this.bindExecution(state);
             this.instrumentTermination(state);
-            if (workerConfig.limits?.time != null) {
-                state.timer = setTimeout(() => this.settle(state, false, new Error(`Worker execution ${id} exceeded its ${workerConfig.limits.time}ms time limit`)), workerConfig.limits.time);
+            if (config.limits?.time != null) {
+                state.timer = setTimeout(() => this.settle(state, false, new Error(`Worker execution ${id} exceeded its ${config.limits.time}ms time limit`)), config.limits.time);
                 state.timer.unref?.();
             }
             this.startExecution(state, execution);
@@ -257,14 +254,14 @@ export default class Core extends Map {
         return promise;
     }
 
-    validateLimits(limits = {}, workerConfig = {}) {
+    validateLimits(limits = {}, config = {}) {
         if (limits == null) return;
-        if (typeof limits !== "object" || Array.isArray(limits)) throw new TypeError("config.worker.limits must be an object");
+        if (typeof limits !== "object" || Array.isArray(limits)) throw new TypeError("options.limits must be an object");
         for (const key of ["time", "memory", "stack", "cpu"]) {
             const value = limits[key];
             if (value == null) continue;
-            if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) throw new RangeError(`config.worker.limits.${key} must be a positive number`);
-            if (!this.supportsLimit(key, workerConfig)) throw new Error(`The ${key} worker limit is not supported for this execution environment`);
+            if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) throw new RangeError(`options.limits.${key} must be a positive number`);
+            if (!this.supportsLimit(key, config)) throw new Error(`The ${key} worker limit is not supported for this execution environment`);
         }
     }
 
