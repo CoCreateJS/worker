@@ -29,7 +29,7 @@ test("server execution returns values, preserves execution options", async () =>
     const worker = new Worker(context);
     const config = {
         custom: { keep: true },
-        id: "execution-a", script: "return data.a * data.b", data: { a: 10, b: 20 }, created: { on: 99 }
+        id: "execution-a", script: "return data.a * data.b", data: { a: 10, b: 20 }
     };
     const result = await worker.execute(config);
     assert.equal(result, 200);
