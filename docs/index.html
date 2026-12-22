@@ -16,39 +16,32 @@
       <pre><code>import Worker from "@cocreate/worker";
 server.worker = await Worker.init(server);</code></pre>
 
-      <h2>Execute a CoCreate payload</h2>
+      <h2>Execute a script</h2>
       <pre><code>const result = await server.worker.execute({
-  execute: "worker.execute",
-  userId: "user-id",
-  worker: {
-    script: "return await server.db.execute(data);",
-    data: { execute: "object.read", array: "workflows" }
-  }
+  script: "return await server.db.execute(data);",
+  data: { execute: "object.read", array: "workflows" }
 });</code></pre>
-      <p>The complete payload is available in the active registry at <code>server.worker.get(id).config</code>. A registry value has only <code>worker</code> (the native worker) and <code>config</code> (the full payload). Entries are removed when execution settles or its native worker is terminated.</p>
+      <p>The execution options is available in the active registry at <code>server.worker.get(id).config</code>. A registry value has only <code>worker</code> (the native worker) and <code>config</code> (the execution options). Entries are removed when execution settles or its native worker is terminated.</p>
 
       <h2>Map registry</h2>
       <pre><code>for (const [id, entry] of server.worker) {
-  console.log(id, entry.config.worker.script);
+  console.log(id, entry.config.script);
 }
 server.worker.get(id).worker.terminate();</code></pre>
 
       <h2>Shared browser execution</h2>
       <pre><code>await client.worker.execute({
-  execute: "worker.execute",
-  worker: {
-    shared: true,
-    name: "socket",
-    extendedLifetime: true,
-    initialize: "globalThis.connections = new Map();",
-    script: "globalThis.connections.set(data.id, data.value); return globalThis.connections.size;",
-    data: { id: "room", value: true }
-  }
+  shared: true,
+  name: "socket",
+  extendedLifetime: true,
+  initialize: "globalThis.connections = new Map();",
+  script: "globalThis.connections.set(data.id, data.value); return globalThis.connections.size;",
+  data: { id: "room", value: true }
 });</code></pre>
       <p>SharedWorkers are created or joined by stable script URL and name. Initialization runs once, and each connected context uses its own port. Shared scripts can target a connected client or broadcast with <code>client.workerClients.post()</code> and <code>client.workerClients.broadcast()</code>.</p>
 
       <h2>Transfer and limits</h2>
-      <p>Use <code>worker.transfer</code> (preferred) or <code>worker.transferList</code> for native transferables. Node maps memory and stack limits to Worker resource limits. Dedicated Workers can enforce a time limit by terminating that worker. CPU limits and unsafe per-execution SharedWorker limits reject as unsupported.</p>
+      <p>Use <code>transfer</code> (preferred) or <code>transferList</code> for native transferables. Node maps memory and stack limits to Worker resource limits. Dedicated Workers can enforce a time limit by terminating that worker. CPU limits and unsafe per-execution SharedWorker limits reject as unsupported.</p>
 
       <h2>Isolation boundary</h2>
       <p>Native workers run on a separate thread and have a separate global scope. They are not operating-system sandboxes. Node workers share process memory and native resources, and proxied host calls retain host authority. The service-worker package remains responsible for registration, fetch interception, caching, offline operation, and background events.</p>
