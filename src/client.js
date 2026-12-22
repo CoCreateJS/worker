@@ -82,14 +82,49 @@ export class ClientWorker extends Core {
 
     executeAwait(config) {
         const executions = awaitExecutions.get(this);
+        const endpoint = this.syncWorker?.prepared && this.syncWorker.worker;
+        if (!endpoint) throw new Error("Experimental await requires a prepared Worker");
+        const timeout = config.limits?.time ?? 1000;
+        if (!Number.isFinite(timeout) || timeout <= 0)
+            throw new RangeError("Invalid await timeout");
+
         let id;
         do { id = uid(); } while (executions.has(id));
-        executions.set(id, { value: config.await });
+        const buffer = new SharedArrayBuffer(4);
+        const signal = new Int32Array(buffer);
+        const entry = { value: config.await, failed: false };
+        executions.set(id, entry);
+
+        const onMessage = async ({ data }) => {
+            if (data?.type !== "await-resolve" || data.executionId !== id ||
+                executions.get(id) !== entry) return;
+            try {
+                entry.value = await entry.value;
+            } catch (error) {
+                entry.failed = true;
+                entry.value = error;
+            }
+            if (executions.get(id) === entry)
+                endpoint.postMessage({ type: "await-complete", executionId: id });
+        };
+
+        endpoint.addEventListener("message", onMessage);
+        // Observe rejection even if the bounded polling loop expires before
+        // the host can service the resolution request.
+        Promise.resolve(entry.value).catch(() => {});
         try {
-            // Experimental checkpoint: message coordination is not connected yet.
-            throw new Error("Experimental await coordination is not implemented");
+            endpoint.postMessage({ type: "await-request", executionId: id, buffer });
+            const deadline = performance.now() + timeout;
+            while (Atomics.load(signal, 0) === 0) {
+                if (performance.now() >= deadline)
+                    throw new Error("Experimental await execution timed out");
+            }
+            if (entry.failed) throw entry.value;
+            return entry.value;
         } finally {
             executions.delete(id);
+            endpoint.removeEventListener("message", onMessage);
+            endpoint.postMessage({ type: "await-cancel", executionId: id });
         }
     }
 
