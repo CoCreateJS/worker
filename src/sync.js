@@ -62,7 +62,7 @@ export function executeSync(config) {
 }
 
 function runSync(config, state) {
-    const options = config.worker;
+    const options = config;
     if (options.shared || options.initialize != null || options.initializeData != null)
         throw new TypeError("Synchronous execution requires a dedicated worker without shared initialization");
     const execution = this.prepareExecution(config);
