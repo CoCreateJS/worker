@@ -72,7 +72,7 @@ export class ClientWorker extends Core {
     }
 
     execute(config) {
-        if (config?.worker?.sync === true) return this.executeSync(config);
+        if (config?.sync === true) return this.executeSync(config);
         return super.execute(config);
     }
 
