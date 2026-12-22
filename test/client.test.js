@@ -121,7 +121,7 @@ test("client workers extend Map and keep execution registries per host context",
     const second = new Worker({ clientId: "tab-2" });
     assert.ok(first instanceof Map);
     first.set("manual", { worker: null, config: {} });
-    assert.equal(first.get("manual").config.id, undefined);
+    assert.deepEqual(first.get("manual"), { worker: null, config: {} });
     assert.equal(first.has("manual"), true);
     assert.equal(second.size, 0);
     first.clear();
