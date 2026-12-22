@@ -48,33 +48,25 @@ Forks retain the existing CoCreate server lifecycle integration (readiness, Stat
 awareness, respawn and graceful SIGTERM). No application IPC protocol is introduced.
 The server entry point remains responsible for initializing its services.
 
-## Execution payload
+## Execution options
 
-Call `execute()` with the standard CoCreate payload. `worker.script` is the only required execution property:
+Call `execute()` with a flat options object. `script` is the only required execution property:
 
 ```js
 const result = await server.worker.execute({
-  execute: "worker.execute",
-  timestamp: Date.now(),
-  userId: "user-id",
-  worker: {
-    script: "return 10 * 20;",
-    data: { value: 1 }
-  }
+  script: "return 10 * 20;",
+  data: { value: 1 }
 }); // 200
 ```
 
-The full payload is retained at `server.worker.get(id).config`, including additional application, socket, agent, and workflow properties. Missing IDs are generated with CoCreate's eight-character `uid()`. Duplicate active caller-supplied IDs reject. Missing `worker.created.on` and `worker.created.by` are filled from `timestamp` and the payload's user/client/server identity, then the initialized host context's identity. Existing creation metadata is preserved.
+The execution options are retained at `server.worker.get(id).config` while active. Missing IDs are generated with CoCreate's `uid()`. Duplicate active caller-supplied IDs reject.
 
 Scripts execute as async functions. Their input is available as `data`, and the host proxy is named `server` or `client`:
 
 ```js
 const result = await server.worker.execute({
-  execute: "worker.execute",
-  worker: {
-    script: "return await server.db.execute(data);",
-    data: { execute: "object.read", array: "workflows" }
-  }
+  script: "return await server.db.execute(data);",
+  data: { execute: "object.read", array: "workflows" }
 });
 ```
 
@@ -87,9 +79,8 @@ The Worker instance is the Map of active, unsettled executions:
 ```js
 const entry = server.worker.get(id);
 entry.worker; // Native Node Worker or browser Worker / SharedWorker
-entry.config.worker.script;
-entry.config.worker.created;
-entry.config.worker.limits;
+entry.config.script;
+entry.config.limits;
 
 for (const [executionId, object] of server.worker) {
   console.log(executionId, object.config);
@@ -104,24 +95,20 @@ Browser execution uses a Dedicated Worker by default:
 
 ```js
 await client.worker.execute({
-  execute: "worker.execute",
-  worker: { script: "return await client.send(data);", data: { action: "refresh" } }
+  script: "return await client.send(data);", data: { action: "refresh" }
 });
 ```
 
-Set `worker.shared` and provide a stable `worker.name` to connect same-origin contexts to the same native SharedWorker. Each call and tab has its own port and execution ID while using the shared worker environment.
+Set `shared` and provide a stable `name` to connect same-origin contexts to the same native SharedWorker. Each call and tab has its own port and execution ID while using the shared worker environment.
 
 ```js
 await client.worker.execute({
-  execute: "worker.execute",
-  worker: {
-    shared: true,
-    name: "socket",
-    extendedLifetime: true,
-    initialize: "globalThis.connections = new Map(); return new Promise(() => {});",
-    script: "globalThis.connections.set(data.id, data.value); return globalThis.connections.size;",
-    data: { id: "room", value: true }
-  }
+  shared: true,
+  name: "socket",
+  extendedLifetime: true,
+  initialize: "globalThis.connections = new Map(); return new Promise(() => {});",
+  script: "globalThis.connections.set(data.id, data.value); return globalThis.connections.size;",
+  data: { id: "room", value: true }
 });
 ```
 
@@ -131,12 +118,12 @@ SharedWorker is browser-managed and is unavailable in some browsers or security 
 
 ## Transferable objects
 
-Use `worker.transfer` to transfer native transferable objects; `worker.transferList` is accepted as a fallback. If both exist, `transfer` takes precedence.
+Use `transfer` to transfer native transferable objects; `transferList` is accepted as a fallback. If both exist, `transfer` takes precedence.
 
 ```js
 const buffer = new ArrayBuffer(1024);
 const result = await server.worker.execute({
-  worker: { script: "return data.byteLength;", data: buffer, transfer: [buffer] }
+  script: "return data.byteLength;", data: buffer, transfer: [buffer]
 });
 // result is 1024; buffer is detached in the original context.
 ```
@@ -145,15 +132,13 @@ The original execution config remains in the registry while active. Native trans
 
 ## Execution limits
 
-Limits are optional. Node.js maps `memory` and `stack` to native Worker resource limits. `time` is enforced by terminating a dedicated worker. Browser Dedicated Workers support an enforced `time` limit. SharedWorker execution rejects per-execution limits that could terminate or constrain unrelated clients. CPU limits are reserved in the payload but reject as unsupported until a measurement and enforcement mechanism exists.
+Limits are optional. Node.js maps `memory` and `stack` to native Worker resource limits. `time` is enforced by terminating a dedicated worker. Browser Dedicated Workers support an enforced `time` limit. SharedWorker execution rejects per-execution limits that could terminate or constrain unrelated clients. CPU limits are reserved in the options but reject as unsupported until a measurement and enforcement mechanism exists.
 
 ```js
 await server.worker.execute({
-  worker: {
-    script: "return data.value;",
-    data: { value: 5 },
-    limits: { time: 60000, memory: 256, stack: 4 }
-  }
+  script: "return data.value;",
+  data: { value: 5 },
+  limits: { time: 60000, memory: 256, stack: 4 }
 });
 ```
 
