@@ -137,6 +137,22 @@ if (isSharedWorkerScope) {
         for (const port of event.ports) runWorkerEndpoint(port, null, "client", { shared: true });
     };
 } else if (isDedicatedWorkerScope) {
+    const awaitSignals = new Map();
+    globalThis.addEventListener("message", ({ data }) => {
+        if (data?.type === "await-request") {
+            const { executionId, buffer } = data;
+            if (!(buffer instanceof SharedArrayBuffer) || buffer.byteLength < 4) return;
+            awaitSignals.set(executionId, new Int32Array(buffer, 0, 1));
+            globalThis.postMessage({ type: "await-resolve", executionId });
+        } else if (data?.type === "await-complete") {
+            const signal = awaitSignals.get(data.executionId);
+            if (!signal) return;
+            awaitSignals.delete(data.executionId);
+            Atomics.store(signal, 0, 1);
+        } else if (data?.type === "await-cancel") {
+            awaitSignals.delete(data.executionId);
+        }
+    });
     runWorkerEndpoint(globalThis, null, "client");
     setTimeout(() => globalThis.postMessage({ type: "ready" }), 0);
 }
