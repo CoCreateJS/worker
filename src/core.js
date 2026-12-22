@@ -210,12 +210,6 @@ export default class Core extends Map {
             if (this.has(id)) throw new Error(`Worker execution id ${id} is already active`);
         }
 
-        config.created ??= {};
-        if (typeof config.created !== "object" || Array.isArray(config.created)) throw new TypeError("options.created must be an object");
-        config.created.on ??= config.timestamp ?? Date.now();
-        config.created.by ??= config.userId ?? config.clientId ?? config.serverId ??
-            this.context.userId ?? this.context.clientId ?? this.context.serverId ?? this.context.id;
-
         const execution = {
             executionId: id,
             script: config.script,
