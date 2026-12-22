@@ -21,7 +21,7 @@ server.worker = await Worker.init(server);</code></pre>
   script: "return await server.db.execute(data);",
   data: { execute: "object.read", array: "workflows" }
 });</code></pre>
-      <p>The execution options is available in the active registry at <code>server.worker.get(id).config</code>. A registry value has only <code>worker</code> (the native worker) and <code>config</code> (the execution options). Entries are removed when execution settles or its native worker is terminated.</p>
+      <p>The execution options are available in the active registry at <code>server.worker.get(id).config</code>. A registry value has only <code>worker</code> (the native worker) and <code>config</code> (the execution options). Entries are removed when execution settles or its native worker is terminated.</p>
 
       <h2>Map registry</h2>
       <pre><code>for (const [id, entry] of server.worker) {
