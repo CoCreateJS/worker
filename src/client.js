@@ -1,9 +1,12 @@
 import Core, { runWorkerEndpoint } from "./core.js";
 import { uid } from "@cocreate/utils";
 
+const awaitExecutions = new WeakMap();
+
 export class ClientWorker extends Core {
     constructor(context) {
         super(context);
+        awaitExecutions.set(this, new Map());
         this.sharedWorkers = new Set();
         this.syncWorker = undefined;
         this.clientId = context.clientId ?? context.id ?? context.client?.id ?? uid();
@@ -72,8 +75,22 @@ export class ClientWorker extends Core {
     }
 
     execute(config) {
+        if (config && Object.hasOwn(config, "await")) return this.executeAwait(config);
         if (config?.sync === true) return this.executeSync(config);
         return super.execute(config);
+    }
+
+    executeAwait(config) {
+        const executions = awaitExecutions.get(this);
+        let id;
+        do { id = uid(); } while (executions.has(id));
+        executions.set(id, { value: config.await });
+        try {
+            // Experimental checkpoint: message coordination is not connected yet.
+            throw new Error("Experimental await coordination is not implemented");
+        } finally {
+            executions.delete(id);
+        }
     }
 
     executeSync(config) {
