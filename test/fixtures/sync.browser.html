@@ -1,0 +1,109 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Worker synchronous browser fixture</title>
+<pre id="result">pending</pre>
+<script type="module">
+const result = document.querySelector("#result");
+
+function assert(condition, message) {
+	if (!condition) throw new Error(message);
+}
+
+function assertEqual(actual, expected, message) {
+	assert(Object.is(actual, expected), `${message}: expected ${String(expected)}, got ${String(actual)}`);
+}
+
+function expectThrow(callback, name, message) {
+	try {
+		callback();
+	} catch (error) {
+		assertEqual(error.name, name, `${message} error name`);
+		return error;
+	}
+	throw new Error(`${message}: did not throw`);
+}
+
+try {
+	assert(crossOriginIsolated, "fixture must run in a cross-origin isolated page");
+	assert(typeof SharedArrayBuffer === "function", "SharedArrayBuffer is unavailable");
+
+	const NativeWorker = globalThis.Worker;
+	const nativeWorkers = [];
+	globalThis.Worker = class extends NativeWorker {
+		constructor(...args) {
+			super(...args);
+			nativeWorkers.push(this);
+		}
+
+		terminate() {
+			this.wasTerminated = true;
+			return super.terminate();
+		}
+	};
+
+	const { init } = await import("/worker/src/client.js");
+	const worker = await init();
+	assert(worker && typeof worker.execute === "function", "init() did not return the Worker API");
+	assertEqual(nativeWorkers.length, 1, "init() should prepare one native synchronous Worker");
+	const preparedWorker = nativeWorkers[0];
+
+	const direct = worker.execute({
+		script: "return data.value * 2;",
+		data: { value: 6 },
+		sync: true
+	});
+	assertEqual(direct, 12, "synchronous execution result");
+	assert(!(direct && typeof direct.then === "function"), "synchronous execution returned a Promise");
+
+	const asyncScriptResult = worker.execute({
+		script: "await new Promise(resolve => setTimeout(resolve, 10)); return data + 1;",
+		data: 8,
+		sync: true
+	});
+	assertEqual(asyncScriptResult, 9, "async script result from synchronous execution");
+	assertEqual(nativeWorkers.length, 1, "synchronous executions should reuse the prepared native Worker");
+
+	const propagated = expectThrow(() => worker.execute({
+		script: "throw new TypeError('sync fixture failure');",
+		sync: true
+	}), "TypeError", "worker script error");
+	assert(propagated.message.includes("sync fixture failure"), "worker error message was lost");
+	assertEqual(nativeWorkers.length, 1, "script errors should leave the prepared Worker reusable");
+
+	expectThrow(() => worker.execute({
+		script: "return 'result larger than the requested capacity';",
+		capacity: 1,
+		sync: true
+	}), "RangeError", "result capacity overflow");
+	assertEqual(worker.execute({ script: "return 17;", sync: true }), 17, "Worker should remain usable after capacity overflow");
+
+	const asyncCall = worker.execute({ script: "return data * 3;", data: 7 });
+	assert(asyncCall && typeof asyncCall.then === "function", "ordinary async execution should return a Promise");
+	assertEqual(await asyncCall, 21, "ordinary async execution result");
+	assertEqual(nativeWorkers.length, 2, "ordinary async execution should allocate its own native Worker");
+	assert(nativeWorkers[1].wasTerminated, "ordinary async native Worker should be cleaned up after settlement");
+	assert(!preparedWorker.wasTerminated, "ordinary async execution should not replace the synchronous Worker");
+	assertEqual(worker.execute({ script: "return 19;", sync: true }), 19, "sync execution after ordinary async use");
+
+	expectThrow(() => worker.execute({
+		script: "while (true) {}",
+		limits: { time: 40 },
+		sync: true
+	}), "Error", "synchronous timeout");
+	assert(preparedWorker.wasTerminated, "timed out native Worker should be terminated");
+
+	const reinitialized = await init();
+	assertEqual(reinitialized, worker, "init() should return the same Worker API after timeout");
+	assertEqual(nativeWorkers.length, 3, "init() should allocate a replacement synchronous Worker");
+	assert(nativeWorkers[2] !== preparedWorker, "reinitialization should replace the timed out Worker");
+	assertEqual(worker.execute({ script: "return 23;", sync: true }), 23, "sync execution after reinitialization");
+
+	worker.closeSync();
+	assert(nativeWorkers[2].wasTerminated, "explicit fixture cleanup should terminate the prepared Worker");
+	document.documentElement.dataset.syncFixture = "pass";
+	result.textContent = "PASS";
+} catch (error) {
+	document.documentElement.dataset.syncFixture = "fail";
+	result.textContent = `${error.name}: ${error.message}\n${error.stack || ""}`;
+}
+</script>
