@@ -51,6 +51,13 @@ export class Forks extends Map {
 
     get isWorker() { return !this.isPrimary || this.#config.workers === 0; }
 
+    #publishMembership() {
+        if (!this.isPrimary) return;
+        const workerIds = this.#config.workers === 0 ? [0] : [...this.keys()];
+        this.server.config?.set?.('workerIds', workerIds);
+        this.server.config?.set?.('totalWorkers', workerIds.length);
+    }
+
 
     /** Delegate event listeners without polluting top-level prototype  * @private
  * @environment server
@@ -82,11 +89,12 @@ export class Forks extends Map {
                 : parsedWorkers;
         }
 
-        if (this.isPrimary) this.workerId = this.#config.workers === 0 ? 1 : null;
+        if (this.isPrimary) this.workerId = this.#config.workers === 0 ? 0 : null;
 
         this.server.workerId = this.workerId;
         this.server.isPrimary = this.isPrimary;
         this.server.isWorker = this.isWorker;
+        this.#publishMembership();
     }
 
     setListening(workerId, isListening) {
@@ -111,6 +119,7 @@ export class Forks extends Map {
         }
 
         if (deadWorkerId === null) return;
+        this.#publishMembership();
 
         for (const organizationId of [...this.awareness.keys()]) {
             removeAwareness(this.awareness, organizationId, deadWorkerId);
@@ -225,24 +234,29 @@ export class Forks extends Map {
             this.#exitListener = (worker, code, signal) => this.#handleWorkerExit(worker, code, signal);
             cluster.on('exit', this.#exitListener);
         }
-        const worker = cluster.fork({
-            ...options,
-            WORKER_ID: String(workerId),
-            serverId: String(this.server.id || ''),
-            SERVER_IP: String(this.server.ip || '127.0.0.1'),
-            SERVER_DEPLOYMENT: JSON.stringify(this.server.deployment || {}),
-        });
+        const record = { id: workerId, pid: null, process: null, isListening: false };
+        super.set(workerId, record);
+        this.#publishMembership();
+        let worker;
+        try {
+            worker = cluster.fork({
+                ...options,
+                WORKER_ID: String(workerId),
+                serverId: String(this.server.id || ''),
+                SERVER_IP: String(this.server.ip || '127.0.0.1'),
+                SERVER_DEPLOYMENT: JSON.stringify(this.server.deployment || {}),
+            });
+        } catch (error) {
+            super.delete(workerId);
+            this.#publishMembership();
+            throw error;
+        }
+        record.pid = worker.process.pid;
+        record.process = worker;
         worker.on('error', error => {
             console.error(`[@cocreate/worker] [PRIMARY] Error on Worker ${workerId}:`, error.message);
         });
         worker.on('listening', () => this.setListening(workerId, true));
-        const record = {
-            id: workerId,
-            pid: worker.process.pid,
-            process: worker,
-            isListening: false
-        };
-        super.set(workerId, record);
         this.#environments.set(workerId, { ...options });
         return record;
     }
