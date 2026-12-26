@@ -46,7 +46,7 @@ export class Forks extends Map {
         this.server = server;
         this.isPrimary = cluster.isPrimary;
         this.awareness = new Map();
-        this.workerId = this.isPrimary ? null : (parseInt(process.env.WORKER_ID, 10) || 1);
+        this.workerId = this.isPrimary ? 0 : (parseInt(process.env.WORKER_ID, 10) || 1);
     }
 
     get isWorker() { return !this.isPrimary || this.#config.workers === 0; }
@@ -89,7 +89,7 @@ export class Forks extends Map {
                 : parsedWorkers;
         }
 
-        if (this.isPrimary) this.workerId = this.#config.workers === 0 ? 0 : null;
+        if (this.isPrimary) this.workerId = 0;
 
         this.server.workerId = this.workerId;
         this.server.isPrimary = this.isPrimary;
