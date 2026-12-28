@@ -59,17 +59,6 @@ function sendRuntimeMessage(endpoint, message) {
     endpoint.postMessage(message);
 }
 
-let publishSyncResult;
-
-async function writeSyncResult(memory, capacity, result, status) {
-    try {
-        publishSyncResult ??= (await import("./sync.js")).writeSyncResult;
-        publishSyncResult(memory, capacity, result, status);
-    } catch {
-        Atomics.store(memory.state, 0, 4);
-    }
-}
-
 function bindRuntimeEndpoint(endpoint, callback) {
     const receive = (event) => callback(event?.data ?? event);
     if (typeof endpoint.addEventListener === "function") {
@@ -88,7 +77,6 @@ function bindRuntimeEndpoint(endpoint, callback) {
  * The endpoint belongs to one execution in dedicated mode, or one tab/port in shared mode.
  */
 export function runWorkerEndpoint(endpoint, initialMessage, contextName, { shared = false } = {}) {
-    let syncMemory;
     let requestNumber = 0;
     const pending = new Map();
     let clients = sharedClients.get(globalThis);
@@ -112,17 +100,9 @@ export function runWorkerEndpoint(endpoint, initialMessage, contextName, { share
     }) : undefined;
 
     async function execute(message) {
-        const { executionId, clientId, script, data, initialize, initializeData, sync, buffer, capacity } = message;
-        if (sync && buffer instanceof SharedArrayBuffer) {
-            syncMemory = { state: new Int32Array(buffer, 0, 2), bytes: new Uint8Array(buffer, 8) };
-        }
-        const memory = sync ? syncMemory : undefined;
-        if (sync && !memory) return;
+        const { executionId, clientId, script, data, initialize, initializeData } = message;
         if (shared) clients.set(endpoint, clientId);
-        const host = createHostProxy((path, args) => {
-            if (sync) throw new Error("Synchronous worker execution cannot call the blocked host");
-            return sendHostRequest(executionId, clientId, path, args);
-        },
+        const host = createHostProxy((path, args) => sendHostRequest(executionId, clientId, path, args),
             shared ? Object.freeze({
                 ids: workerClients.ids,
                 broadcast: (value) => workerClients.broadcast(value, clientId),
@@ -156,13 +136,9 @@ export function runWorkerEndpoint(endpoint, initialMessage, contextName, { share
             }
 
             const result = await executionFunction(script, contextName)(data, host);
-            if (sync) await writeSyncResult(memory, capacity, result, 1);
-            else sendRuntimeMessage(endpoint, { type: "result", executionId, result });
+            sendRuntimeMessage(endpoint, { type: "result", executionId, result });
         } catch (error) {
-            if (sync) await writeSyncResult(memory, capacity, error, 2);
-            else {
-                try { sendRuntimeMessage(endpoint, { type: "error", executionId, error: serializeError(error) }); } catch (_) {}
-            }
+            try { sendRuntimeMessage(endpoint, { type: "error", executionId, error: serializeError(error) }); } catch (_) {}
         }
     }
 
@@ -225,8 +201,6 @@ export default class Core extends Map {
     }
 
     async execute(config) {
-        if (config?.sync === true)
-            throw new Error("Synchronous execution is not supported in this worker environment");
         const execution = this.prepareExecution(config);
         const id = execution.executionId;
         const nativeWorker = this.createWorker(execution, config.limits || {});
