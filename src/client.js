@@ -5,10 +5,8 @@ export class ClientWorker extends Core {
     constructor(context) {
         super(context);
         this.sharedWorkers = new Set();
-        this.syncWorker = undefined;
         this.clientId = context.clientId ?? context.id ?? context.client?.id ?? uid();
         this._onPageHide = () => {
-            this.closeSync();
             for (const nativeWorker of [...this.sharedWorkers]) {
                 try { nativeWorker.port.postMessage({ type: "disconnect", clientId: this.clientId }); } catch (_) {}
                 nativeWorker.port.close();
@@ -32,60 +30,6 @@ export class ClientWorker extends Core {
         return new Worker(new URL("./client.js", import.meta.url), options);
     }
 
-    prepareSync(options) {
-        if (this.syncLoading) return this.syncLoading.ready;
-        if (this.syncModule) return this.syncModule.prepareSync.call(this, options);
-        const { timeout = 5000 } = options ?? {};
-        if (globalThis.crossOriginIsolated !== true || typeof SharedArrayBuffer !== "function")
-            return Promise.reject(new Error("Synchronous execution requires cross-origin isolation"));
-        if (!Number.isFinite(timeout) || timeout <= 0)
-            return Promise.reject(new RangeError("Invalid worker preparation timeout"));
-
-        const deadline = performance.now() + timeout;
-        const loading = this.syncLoading = {};
-        loading.ready = new Promise((resolve, reject) => {
-            const finish = (error) => {
-                clearTimeout(timer);
-                if (this.syncLoading === loading) this.syncLoading = undefined;
-                if (error) reject(error);
-                else resolve();
-            };
-            loading.cancel = finish;
-            const timer = setTimeout(() => {
-                finish(new Error("Worker preparation timed out"));
-                this.syncModule?.closeSync.call(this);
-            }, timeout);
-            import("./sync.js").then(module => {
-                if (this.syncLoading !== loading) return;
-                const remaining = deadline - performance.now();
-                if (remaining <= 0) {
-                    finish(new Error("Worker preparation timed out"));
-                    return;
-                }
-                this.syncModule = module;
-                return module.prepareSync.call(this, { timeout: remaining }).then(
-                    () => finish(), finish
-                );
-            }).catch(finish);
-        });
-        return loading.ready;
-    }
-
-    execute(config) {
-        if (config?.sync === true) return this.executeSync(config);
-        return super.execute(config);
-    }
-
-    executeSync(config) {
-        if (!this.syncModule) throw new Error("Synchronous execution requires awaiting worker.prepareSync()");
-        return this.syncModule.executeSync.call(this, config);
-    }
-
-    closeSync() {
-        this.syncLoading?.cancel(new Error("Worker preparation cancelled"));
-        this.syncModule?.closeSync.call(this);
-    }
-
     supportsLimit(name, workerConfig) {
         return name === "time" && workerConfig.shared !== true;
     }
@@ -100,12 +44,7 @@ export class ClientWorker extends Core {
             script: execution.script,
             data: execution.data,
             initialize: execution.initialize,
-            initializeData: execution.initializeData,
-            ...(execution.sync ? {
-                sync: true,
-                capacity: execution.capacity,
-                buffer: execution.buffer
-            } : {})
+            initializeData: execution.initializeData
         }, execution.transfer);
     }
 
@@ -121,20 +60,11 @@ if (isSharedWorkerScope) {
     };
 } else if (isDedicatedWorkerScope) {
     runWorkerEndpoint(globalThis, null, "client");
-    setTimeout(() => globalThis.postMessage({ type: "ready" }), 0);
 }
 
 let worker;
 
-export async function init(options = {
-    sync: typeof window !== "undefined" &&
-        globalThis.crossOriginIsolated === true &&
-        typeof SharedArrayBuffer === "function"
-}) {
-    if (options?.sync === true) {
-        if (!worker) throw new Error("Synchronous initialization requires a browser worker instance");
-        await worker.prepareSync(options);
-    }
+export async function init() {
     return worker;
 }
 
