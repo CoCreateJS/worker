@@ -34,6 +34,9 @@ export class Forks extends Map {
     #deleting = new Set();
     #respawns = new Map();
     #environments = new Map();
+    #membershipPersistence = Promise.resolve();
+    #starting = false;
+    #startupDelay = 1500;
 
     /**
      * Creates the local worker collection and lifecycle interface.
@@ -51,11 +54,37 @@ export class Forks extends Map {
 
     get isWorker() { return !this.isPrimary || this.#config.workers === 0; }
 
-    #publishMembership() {
-        if (!this.isPrimary) return;
+    #publishMembership(workerState = {}, upcomingWorkerId) {
+        if (!this.isPrimary) return Promise.resolve();
         const workerIds = this.#config.workers === 0 ? [0] : [...this.keys()];
+        if (upcomingWorkerId != null && !workerIds.includes(upcomingWorkerId))
+            workerIds.push(upcomingWorkerId);
         this.server.config?.set?.('workerIds', workerIds);
         this.server.config?.set?.('totalWorkers', workerIds.length);
+
+        if (!this.server.db || typeof this.server.state?.getServerObject !== 'function')
+            return Promise.resolve();
+
+        const totalWorkers = upcomingWorkerId == null ? this.size : workerIds.length;
+        const payload = this.server.state.getServerObject({ ...workerState, totalWorkers });
+        this.#membershipPersistence = this.#membershipPersistence
+            .catch(() => {})
+            .then(async () => {
+                const response = await this.server.db.execute(payload);
+                const errors = Array.isArray(response?.error)
+                    ? response.error
+                    : response?.error
+                        ? [response.error]
+                        : [];
+                if (response?.success === false || errors.length) {
+                    throw new Error(errors.map(error => error?.message || String(error)).join('; ') ||
+                        'Worker membership update was rejected.');
+                }
+            })
+            .catch(error => {
+                console.error('[@cocreate/worker] [PRIMARY] Failed to persist worker count:', error.message);
+            });
+        return this.#membershipPersistence;
     }
 
 
@@ -101,25 +130,51 @@ export class Forks extends Map {
         const worker = this.get(workerId);
         if (!worker || this.#deleting.has(workerId)) return;
         worker.isListening = Boolean(isListening);
-        if (worker.isListening && [...this.values()].every(item => item.isListening))
-            this.server.state?.workersReady?.();
+        if (worker.isListening) this.#resolveWorkerReady(worker);
+        this.#publishWorkersReady();
         return worker;
+    }
+
+    #resolveWorkerReady(worker) {
+        if (!worker.isListening || worker.readyResolved) return;
+        worker.readyResolved = true;
+        worker.resolveReady?.();
+    }
+
+    #publishWorkersReady() {
+        if (this.#starting) return;
+        if (this.size && [...this.values()].every(item => item.isListening))
+            this.server.state?.workersReady?.();
     }
 
     async #handleWorkerExit(worker, code, signal) {
         console.log(`[@cocreate/worker] [PRIMARY] Worker ${worker.process.pid} exited (Code: ${code}, Signal: ${signal})`);
 
         let deadWorkerId = null;
+        let deadWorkerRecord = null;
         for (let [id, w] of this.entries()) {
             if (w.pid === worker.process.pid) {
                 deadWorkerId = id;
+                deadWorkerRecord = w;
                 super.delete(id);
                 break;
             }
         }
 
         if (deadWorkerId === null) return;
-        this.#publishMembership();
+        if (!deadWorkerRecord.readyResolved) {
+            deadWorkerRecord.rejectReady?.(new Error(`Worker ${deadWorkerId} exited before becoming ready.`));
+            deadWorkerRecord.readyResolved = true;
+        }
+        await this.#publishMembership({
+            [`worker${deadWorkerId}`]: {
+                pid: null,
+                status: 'stopped',
+                isCordoned: false,
+                isShedding: false,
+                isDraining: false
+            }
+        });
 
         for (const organizationId of [...this.awareness.keys()]) {
             removeAwareness(this.awareness, organizationId, deadWorkerId);
@@ -127,19 +182,6 @@ export class Forks extends Map {
 
         if (this.server.state?.evaluatePrimaryFallback) {
             this.server.state.evaluatePrimaryFallback();
-        }
-
-        if (deadWorkerId && this.server.db) {
-            await this.server.db.execute(this.server.state.getServerObject({
-                totalWorkers: this.size,
-                [`worker${deadWorkerId}`]: {
-                    pid: null,
-                    status: 'stopped',
-                    isCordoned: false,
-                    isShedding: false,
-                    isDraining: false
-                }
-            }));
         }
 
         const explicitlyDeleted = this.#deleting.delete(deadWorkerId);
@@ -234,9 +276,26 @@ export class Forks extends Map {
             this.#exitListener = (worker, code, signal) => this.#handleWorkerExit(worker, code, signal);
             cluster.on('exit', this.#exitListener);
         }
-        const record = { id: workerId, pid: null, process: null, isListening: false };
+        let resolveReady;
+        let rejectReady;
+        const ready = new Promise((resolve, reject) => {
+            resolveReady = resolve;
+            rejectReady = reject;
+        });
+        // A worker added outside initial startup may exit before anyone awaits
+        // its readiness promise. Keep that lifecycle rejection handled.
+        ready.catch(() => {});
+        const record = {
+            id: workerId,
+            pid: null,
+            process: null,
+            isListening: false,
+            ready,
+            resolveReady,
+            rejectReady,
+            readyResolved: false
+        };
         super.set(workerId, record);
-        this.#publishMembership();
         let worker;
         try {
             worker = cluster.fork({
@@ -248,7 +307,15 @@ export class Forks extends Map {
             });
         } catch (error) {
             super.delete(workerId);
-            this.#publishMembership();
+            this.#publishMembership({
+                [`worker${workerId}`]: {
+                    pid: null,
+                    status: 'stopped',
+                    isCordoned: false,
+                    isShedding: false,
+                    isDraining: false
+                }
+            });
             throw error;
         }
         record.pid = worker.process.pid;
@@ -258,6 +325,7 @@ export class Forks extends Map {
         });
         worker.on('listening', () => this.setListening(workerId, true));
         this.#environments.set(workerId, { ...options });
+        this.#publishMembership();
         return record;
     }
 
@@ -284,9 +352,45 @@ export class Forks extends Map {
 
         console.log(`[@cocreate/worker] [PRIMARY] Orchestrator creating ${this.#config.workers} workers.`);
 
-        for (let i = 0; i < this.#config.workers; i++) {
-            if (!this.has(i + 1) && !this.#respawns.has(i + 1)) this.#spawn(i + 1);
+        this.#starting = true;
+        try {
+            for (let i = 0; i < this.#config.workers; i++) {
+                const workerId = i + 1;
+                if (this.has(workerId) || this.#respawns.has(workerId)) continue;
+
+                await this.#publishMembership({
+                    [`worker${workerId}`]: {
+                        pid: null,
+                        status: 'starting',
+                        isCordoned: false,
+                        isShedding: false,
+                        isDraining: false
+                    }
+                }, workerId);
+                await new Promise(resolve => setTimeout(resolve, this.#startupDelay));
+
+                const state = this.server.state;
+                if (state?.isShuttingDown || state?.isDraining || state?.isCordon || state?.isCordoned) {
+                    await this.#publishMembership({
+                        [`worker${workerId}`]: {
+                            pid: null,
+                            status: 'stopped',
+                            isCordoned: false,
+                            isShedding: false,
+                            isDraining: false
+                        }
+                    });
+                    break;
+                }
+
+                const worker = this.#spawn(workerId);
+                await worker.ready;
+                await this.#membershipPersistence;
+            }
+        } finally {
+            this.#starting = false;
         }
+        this.#publishWorkersReady();
         return true;
     }
 }
